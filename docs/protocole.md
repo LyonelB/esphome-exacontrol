@@ -99,11 +99,18 @@ Le récepteur répond (champs en BCD) :
 ```
 
 Exemple : `00 00 20 15 06 12 06 26` = 15:20:00 le 06/12/2026, jour de semaine 6 (dimanche si
-lundi = 0). Les 8 derniers octets sont restés constants pendant toutes les captures
-(signification inconnue, `72 00` vaudrait 7,1 °C mais n'a pas varié en plusieurs heures).
+lundi = 0).
 
-L'horloge de la chaudière fait foi : c'est elle qui sert à calculer les heures de fin
-(registre `0x0025`).
+Les 8 derniers octets sont inconnus. Observé le 06/12/2026 : `04 00 00 00 72 00 00 00`
+l'après-midi (environ 4 °C dehors), `04 00 00 00 80 00 00 00` le soir (3 °C affichés).
+L'octet `72`/`80` augmente quand la température extérieure baisse : ce n'est donc
+probablement pas elle. *Hypothèse à vérifier* : le premier octet (`04`) serait la température
+extérieure en degrés entiers.
+
+**L'horloge du récepteur (donc de la chaudière) fait foi.** Après un redémarrage, le thermostat
+perd la date : on l'a vu annoncer une fin de validité au « 06/12/2009 22:50 » avant de
+recevoir l'heure du récepteur. Les heures de fin (registre `0x0025`) doivent donc être
+calculées à partir de l'heure fournie par le récepteur.
 
 ## 5. Déroulement observé
 
@@ -116,6 +123,12 @@ L'horloge de la chaudière fait foi : c'est elle qui sert à calculer les heures
 
 Le thermostat renvoie aussi régulièrement la consigne en cours (`0x0024`) avec une fin de
 validité glissante (`0x0025`, environ 10 minutes plus tard), même sans action de l'utilisateur.
+Aux changements de plage du programme horaire, il envoie la nouvelle consigne (exemple :
+17,0 °C à 22:36, juste après le passage en éco programmé à 22:30).
+
+**Sans réponse du récepteur**, le thermostat répète ses trames, passe à un cycle de
+**5 minutes**, et peut relancer la rafale de resynchronisation. Il revient à 10 minutes dès
+que le récepteur répond.
 
 **Modification temporaire sur le thermostat :** `0x0024` (consigne), `0x0023 = 01`, `0x0025`
 (fin), `0x0038 = 00`, chacune acquittée.
@@ -125,6 +138,14 @@ validité glissante (`0x0025`, environ 10 minutes plus tard), même sans action 
 **Redémarrage du thermostat** (piles, faux contact) : rafale de trames `B509 29 03 29 RR 00`
 pour une trentaine de registres (`02` à `60`). *Hypothèse* : relecture de la configuration
 stockée dans le récepteur. Les réponses n'ont pas encore été capturées.
+
+**Portée.** Le récepteur émet beaucoup plus faiblement que le thermostat. Avec une clé
+RTL-SDR, ses réponses ne sont captées qu'à moins d'un mètre du boîtier récepteur. Un
+émulateur (ESP32 + CC1101) doit donc être installé tout près du récepteur pour entendre
+ses accusés de réception.
+
+**Octet d'état des accusés de réception.** Valeurs observées : `00`, `01`, `0F`, `78`, `8F`,
+`E4`. Signification inconnue.
 
 ## 6. Reste à étudier
 

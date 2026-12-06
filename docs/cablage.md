@@ -93,7 +93,9 @@ Vérifiez sur la sérigraphie de votre carte : les clones ne suivent pas toujour
 ## 4. Boîtier et installation
 
 - Percez une ouverture pour le câble USB, et quelques petits trous d'aération.
-- Fixez le boîtier **à côté de la chaudière**, pas dans son habillage (chaleur, tôle).
+- Fixez le boîtier **à moins d'un mètre du boîtier récepteur radio** de la chaudière, pas
+  dans l'habillage de la chaudière (chaleur, tôle). Le récepteur émet faiblement : l'ESP32
+  doit entendre ses accusés de réception.
 - Alimentation : un port USB du PC Home Assistant ou un chargeur 5 V.
 
 ## 5. Premier test
