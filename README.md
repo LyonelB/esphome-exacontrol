@@ -41,6 +41,8 @@ Câblage :
 | CSN | GPIO5 |
 | GDO0 | GPIO4 |
 
+Plan de montage détaillé (plaque, boîtier, premier test) : [`docs/cablage.md`](docs/cablage.md).
+
 ## Installation
 
 ```yaml
@@ -70,7 +72,17 @@ Partez de [`examples/exacontrol-listen.yaml`](examples/exacontrol-listen.yaml).
 
 ### Émulation (expérimental)
 
-Voir [`examples/exacontrol-emulation.yaml`](examples/exacontrol-emulation.yaml).
+Voir [`examples/exacontrol-emulation.yaml`](examples/exacontrol-emulation.yaml). Toutes les
+10 minutes, comme le vrai thermostat, l'ESP32 lit l'heure de la chaudière, envoie une
+température ambiante (prise sur un capteur Home Assistant) et une consigne valable 30 minutes :
+consigne « demande » si l'interrupteur **Demande de chauffage** est activé, consigne « repos »
+sinon. Cet interrupteur est fait pour être piloté par la fonction « chaudière centrale »
+de Versatile Thermostat.
+
+**Mode secours :** si Home Assistant est injoignable plus longtemps que le délai réglé
+(30 minutes par défaut), la demande de chauffage est abandonnée et la consigne « repos »
+est envoyée. La chaudière garde sa propre protection hors-gel.
+
 Fonctions disponibles dans les lambdas :
 
 ```cpp

@@ -1,6 +1,18 @@
 # Exacontrol: thermostat emulation (EXPERIMENTAL).
 # Only use with the real Exacontrol switched off (batteries removed).
 # To go back: stop the ESP32, put the batteries back in the Exacontrol.
+#
+# How it works, every 10 minutes (like the real thermostat):
+#   1. read the boiler clock,
+#   2. send a room temperature (taken from a Home Assistant sensor),
+#   3. send a 30 minute setpoint: "demand" if the heat_demand switch is on, "idle" otherwise.
+# Safety: if Home Assistant has been unreachable for longer than the fallback delay,
+# the heat demand is dropped and the idle setpoint is sent. The boiler keeps its own
+# frost protection.
+
+substitutions:
+  # Home Assistant sensor used as "room temperature" for the boiler.
+  reference_temperature: sensor.sawf_08p_temperature
 
 packages:
   listen: !include exacontrol-listen.yaml
@@ -10,7 +22,7 @@ exacontrol:
   network_id: A1 B2 C3 D4      # replace with yours
   allow_transmit: true
 
-# Actions callable from Home Assistant (Developer tools > Actions).
+# Manual actions, callable from Home Assistant (Developer tools > Actions).
 api:
   actions:
     - action: exacontrol_override
@@ -31,20 +43,54 @@ api:
       then:
         - lambda: 'id(exa).request_datetime();'
 
-# Every 10 minutes, like the thermostat: refresh the boiler clock,
-# then renew the current order (an override sent here lasts 30 minutes).
+globals:
+  # millis() when the Home Assistant connection was lost, 0 when connected.
+  - id: ha_lost_since
+    type: uint32_t
+    initial_value: '0'
+
+sensor:
+  - platform: homeassistant
+    id: ref_temp
+    entity_id: ${reference_temperature}
+    internal: true
+
+script:
+  - id: send_order
+    mode: single
+    then:
+      - lambda: |-
+          // Room temperature for the boiler: HA reference, or a neutral value.
+          float room = id(ref_temp).state;
+          if (std::isnan(room)) room = 19.0f;
+          id(exa).send_room_temperature(room);
+
+          const bool ha_ok = id(ha_lost_since) == 0 ||
+              (millis() - id(ha_lost_since)) < (uint32_t) id(fallback_delay).state * 60000u;
+          if (!ha_ok && id(heat_demand).state) {
+            ESP_LOGW("exacontrol", "Home Assistant unreachable: fallback, heat demand dropped");
+            id(heat_demand).publish_state(false);
+          }
+          const bool demand = ha_ok && id(heat_demand).state;
+          id(exa).send_override(demand ? id(demand_temp).state : id(idle_temp).state, 30);
+
 interval:
+  # Track the Home Assistant connection.
+  - interval: 30s
+    then:
+      - lambda: |-
+          if (api::global_api_server->is_connected()) {
+            id(ha_lost_since) = 0;
+          } else if (id(ha_lost_since) == 0) {
+            id(ha_lost_since) = millis() | 1;
+          }
+  # The 10 minute cycle.
   - interval: 10min
     then:
       - lambda: 'id(exa).request_datetime();'
       - delay: 10s
-      - lambda: |-
-          if (id(heat_demand).state)
-            id(exa).send_override(id(demand_temp).state, 30);
-          else
-            id(exa).send_override(id(idle_temp).state, 30);
+      - script.execute: send_order
 
-# Heat demand switch, to be driven by the Versatile Thermostat "central boiler" feature.
 number:
   - platform: template
     id: demand_temp
@@ -56,6 +102,7 @@ number:
     max_value: 30
     step: 0.5
     unit_of_measurement: "°C"
+    entity_category: config
   - platform: template
     id: idle_temp
     name: Consigne envoyée au repos
@@ -66,14 +113,27 @@ number:
     max_value: 17
     step: 0.5
     unit_of_measurement: "°C"
+    entity_category: config
+  - platform: template
+    id: fallback_delay
+    name: Délai avant mode secours
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    min_value: 10
+    max_value: 240
+    step: 10
+    unit_of_measurement: min
+    entity_category: config
 
+# Driven by the Versatile Thermostat "central boiler" feature.
 switch:
   - platform: template
     id: heat_demand
     name: Demande de chauffage
     optimistic: true
     restore_mode: ALWAYS_OFF
-    turn_on_action:
-      - lambda: 'id(exa).send_override(id(demand_temp).state, 30);'
-    turn_off_action:
-      - lambda: 'id(exa).send_override(id(idle_temp).state, 30);'
+    on_turn_on:
+      - script.execute: send_order
+    on_turn_off:
+      - script.execute: send_order
