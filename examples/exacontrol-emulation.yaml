@@ -1,0 +1,79 @@
+# Exacontrol: thermostat emulation (EXPERIMENTAL).
+# Only use with the real Exacontrol switched off (batteries removed).
+# To go back: stop the ESP32, put the batteries back in the Exacontrol.
+
+packages:
+  listen: !include exacontrol-listen.yaml
+
+exacontrol:
+  id: exa
+  network_id: A1 B2 C3 D4      # replace with yours
+  allow_transmit: true
+
+# Actions callable from Home Assistant (Developer tools > Actions).
+api:
+  actions:
+    - action: exacontrol_override
+      variables:
+        temperature: float
+        minutes: int
+      then:
+        - lambda: 'id(exa).send_override(temperature, minutes);'
+    - action: exacontrol_cancel_override
+      then:
+        - lambda: 'id(exa).cancel_override();'
+    - action: exacontrol_room_temperature
+      variables:
+        temperature: float
+      then:
+        - lambda: 'id(exa).send_room_temperature(temperature);'
+    - action: exacontrol_request_time
+      then:
+        - lambda: 'id(exa).request_datetime();'
+
+# Every 10 minutes, like the thermostat: refresh the boiler clock,
+# then renew the current order (an override sent here lasts 30 minutes).
+interval:
+  - interval: 10min
+    then:
+      - lambda: 'id(exa).request_datetime();'
+      - delay: 10s
+      - lambda: |-
+          if (id(heat_demand).state)
+            id(exa).send_override(id(demand_temp).state, 30);
+          else
+            id(exa).send_override(id(idle_temp).state, 30);
+
+# Heat demand switch, to be driven by the Versatile Thermostat "central boiler" feature.
+number:
+  - platform: template
+    id: demand_temp
+    name: Consigne envoyée en demande
+    optimistic: true
+    restore_value: true
+    initial_value: 25
+    min_value: 15
+    max_value: 30
+    step: 0.5
+    unit_of_measurement: "°C"
+  - platform: template
+    id: idle_temp
+    name: Consigne envoyée au repos
+    optimistic: true
+    restore_value: true
+    initial_value: 7
+    min_value: 5
+    max_value: 17
+    step: 0.5
+    unit_of_measurement: "°C"
+
+switch:
+  - platform: template
+    id: heat_demand
+    name: Demande de chauffage
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    turn_on_action:
+      - lambda: 'id(exa).send_override(id(demand_temp).state, 30);'
+    turn_off_action:
+      - lambda: 'id(exa).send_override(id(idle_temp).state, 30);'

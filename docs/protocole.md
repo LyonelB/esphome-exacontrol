@@ -1,0 +1,145 @@
+# Protocole radio Exacontrol (Saunier Duval / Vaillant, 868 MHz)
+
+Notes de rétro-ingénierie, établies à partir de captures RTL-SDR (rtl_433) d'un thermostat
+**Saunier Duval Exacontrol E7R** associé à son récepteur radio, sur une chaudière
+**Thema Plus Condens 25-A**. Tout ce qui est marqué *hypothèse* reste à confirmer.
+
+## 1. Couche radio
+
+| Paramètre | Valeur |
+|---|---|
+| Fréquence | environ 868,287 MHz |
+| Modulation | 2-FSK, excursion environ ±20 kHz |
+| Débit | environ 38,4 kbit/s (26,3 µs par bit) |
+| Préambule | 4 octets `AA` |
+| Synchro | `D3 91 D3 91` (mot de synchro par défaut du CC1101, mode 30/32) |
+| Longueur | variable, 1er octet = longueur |
+| Blanchiment | PN9 (standard CC1101) |
+| CRC | CRC16 polynôme 0x8005, init 0xFFFF, calculé sur longueur + données |
+
+Ce sont exactement les réglages par défaut d'une puce **Texas Instruments CC1101**, ce qui permet
+de recevoir et d'émettre avec n'importe quel module CC1101 868 MHz.
+
+Le thermostat et le récepteur émettent sur la même fréquence.
+
+## 2. Structure d'une trame
+
+Après le préambule, la synchro et le désembrouillage :
+
+```
+LL | N0 N1 N2 N3 | SS DD | B5 SB | CC NN | données (NN octets) | CRC CRC
+```
+
+| Champ | Taille | Rôle |
+|---|---|---|
+| `LL` | 1 | longueur de ce qui suit (hors CRC) |
+| `N0..N3` | 4 | identifiant du réseau (appairage), propre à chaque installation |
+| `SS` | 1 | adresse source : `30` = thermostat, `15` = récepteur |
+| `DD` | 1 | adresse destination |
+| `B5` | 1 | commande eBUS principale propre à Vaillant |
+| `SB` | 1 | commande secondaire : `09` = registres, `16` = date et heure |
+| `CC` | 1 | code de commande (`0E` écriture, `29` synchronisation, `04` date/heure) |
+| `NN` | 1 | nombre d'octets de données |
+
+**Il s'agit de télégrammes eBUS encapsulés dans la radio.** `B509` est la commande Vaillant
+de lecture/écriture de registres, et `0x15` est l'adresse eBUS sous laquelle un thermostat
+Vaillant/Saunier Duval se présente habituellement à la chaudière. Le récepteur radio sert donc de
+relais : le thermostat écrit ses registres dans le récepteur, et la chaudière les lit sur l'eBUS.
+
+La configuration open source d'[ebusd](https://github.com/john30/ebusd-configuration)
+(fichier `15.e7f`, ExaCONTROL E7 radio) confirme ce principe (`B509 0D` lecture, `B509 0E`
+écriture), mais les numéros de registres observés ici sont différents.
+
+## 3. Écriture d'un registre (thermostat vers récepteur)
+
+```
+… 30 15 | B5 09 | 0E NN | 0E RR RR valeur…
+```
+
+Données : `0E`, numéro de registre sur 2 octets (poids faible en premier), puis la valeur.
+
+### Accusé de réception (récepteur vers thermostat)
+
+```
+… 15 30 | B5 09 | 0E NN | RR RR valeur… SS
+```
+
+Le récepteur renvoie le registre et la valeur, suivis d'un octet d'état (`8F`, `0F`, `01`, `E4`
+observés, signification inconnue). Sans accusé, le thermostat répète sa trame.
+
+### Registres identifiés
+
+| Registre | Type | Signification |
+|---|---|---|
+| `0x0023` | u8 | modification temporaire active (`01`) ou non (`00`) |
+| `0x0024` | temp | consigne en cours (programme ou modification temporaire) |
+| `0x0025` | u32 | fin de validité de la consigne, en minutes depuis le 01/01/2009 00:00 (heure locale) |
+| `0x0038` | u8 | toujours `00` jusqu'ici, envoyé à la fin d'une modification |
+| `0x003A` | temp + u8 | température ambiante mesurée par le thermostat, suivie de `00` |
+| `0x0005` | ? | *hypothèse* : programme horaire (`2F 87 87 …`, pas de 10 minutes ?) |
+| `0x000C` | temp × 7 | *hypothèse* : températures par jour ou par créneau (`10 01` = 17 °C, `30 01` = 19 °C) |
+
+**temp** : entier signé 16 bits, poids faible en premier, en 1/16 °C (type eBUS D2C).
+Exemple : `58 01` = 0x0158 = 344 / 16 = **21,5 °C**.
+
+**u32 minutes** : `BE E3 8F 00` = 9 430 974 minutes après le 01/01/2009 = **06/12/2026 13:50**.
+
+## 4. Date et heure
+
+Le thermostat demande l'heure au récepteur :
+
+```
+… 30 15 | B5 16 | 04 01 | 04
+```
+
+Le récepteur répond (champs en BCD) :
+
+```
+… 15 30 | B5 16 | 04 10 | 00 ss mm hh JJ MM js AA | 04 00 00 00 72 00 00 00
+```
+
+Exemple : `00 00 20 15 06 12 06 26` = 15:20:00 le 06/12/2026, jour de semaine 6 (dimanche si
+lundi = 0). Les 8 derniers octets sont restés constants pendant toutes les captures
+(signification inconnue, `72 00` vaudrait 7,1 °C mais n'a pas varié en plusieurs heures).
+
+L'horloge de la chaudière fait foi : c'est elle qui sert à calculer les heures de fin
+(registre `0x0025`).
+
+## 5. Déroulement observé
+
+**Cycle automatique, toutes les 10 minutes :**
+
+1. thermostat : demande de date/heure (`B516`)
+2. récepteur : date/heure
+3. thermostat : écriture `0x003A` (température ambiante)
+4. récepteur : accusé de réception
+
+Le thermostat renvoie aussi régulièrement la consigne en cours (`0x0024`) avec une fin de
+validité glissante (`0x0025`, environ 10 minutes plus tard), même sans action de l'utilisateur.
+
+**Modification temporaire sur le thermostat :** `0x0024` (consigne), `0x0023 = 01`, `0x0025`
+(fin), `0x0038 = 00`, chacune acquittée.
+
+**Annulation :** `0x0023 = 00`, `0x0038 = 00`.
+
+**Redémarrage du thermostat** (piles, faux contact) : rafale de trames `B509 29 03 29 RR 00`
+pour une trentaine de registres (`02` à `60`). *Hypothèse* : relecture de la configuration
+stockée dans le récepteur. Les réponses n'ont pas encore été capturées.
+
+## 6. Reste à étudier
+
+- l'eau chaude sanitaire (réglages et registres correspondants) ;
+- la sonde extérieure radio (elle est appairée au récepteur, pas au thermostat) ;
+- les réponses à la rafale `29` après un redémarrage ;
+- le comportement du récepteur après une coupure de courant de la chaudière ;
+- le comportement du récepteur quand le thermostat ne répond plus (mode secours ?).
+
+## 7. Capturer soi-même
+
+Avec une clé RTL-SDR et [rtl_433](https://github.com/merbanan/rtl_433), au plus près de la
+chaudière :
+
+```
+rtl_433 -f 868.28M -s 1024k -g 20 -R 0 -X "n=exa,m=FSK_PCM,s=26,l=26,r=1000" | tee capture.txt
+python3 tools/exacontrol_decode.py capture.txt
+```
