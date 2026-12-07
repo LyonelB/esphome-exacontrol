@@ -166,27 +166,68 @@ rtl_433 -f 868.28M -s 1024k -g 20 -R 0 -X "n=exa,m=FSK_PCM,s=26,l=26,r=1000" | t
 python3 tools/exacontrol_decode.py capture.txt
 ```
 
-## Carte des registres (resynchronisation complète, 2026-12-07)
+## Carte des registres
 
-Après une manipulation du thermostat, le récepteur a renvoyé d'un coup tous ses
-registres de 0x0002 à 0x0061 (trames 15 -> 30, cmd 0E). Interprétation provisoire :
+**Les numéros de registres radio sont ceux de l'Exacontrol E7 C filaire**, documentés dans
+[ebusd-configuration](https://github.com/john30/ebusd-configuration) (fichier
+`src/vaillant/15.e7c.tsp`, ou `archived/en/vaillant/15.e7c.csv`). Le thermostat radio parle
+donc au récepteur exactement comme la version filaire parle à la chaudière. Les types eBUS
+correspondent aussi : `TTM` = heure par pas de 10 minutes, `DTM` = minutes depuis le
+01/01/2009, `temp` = 1/16 °C.
 
-| Registre | Valeur observée | Hypothèse |
-|---|---|---|
-| 0x0005 à 0x000B | `2F 87 87 87 87 87 87` ... `30 84 84 ...` | Programme chauffage, 1 registre par jour, du lundi (0x0005) au dimanche (0x000B), confirmé par l'écran « PROG CHAUFFAGE 19°C → 22:30 » un lundi : heures de bascule en pas de 10 min (0x2F = 7:50, 0x30 = 8:00, 0x84 = 22:00, 0x87 = 22:30), complété par répétition |
-| 0x000C à 0x0012 | `10 01 30 01 10 01 ...` | Températures associées aux plages (u16 LE /16 : 0x0110 = 17,0 °C, 0x0130 = 19,0 °C) |
-| 0x0014 à 0x001A | `27 33 6C 84 ...` (5 jours), `33 84 ...` (2 jours) | Second programme horaire : 6:30, 8:30, 18:00, 22:00 en semaine, 8:30 à 22:00 le week-end |
-| 0x001B à 0x0021 | `00 01 00 01 00 00 00` | Marche/arrêt associés aux plages du second programme |
-| 0x0022 | `30 01` | 19,0 °C (consigne confort ?) |
-| 0x0023 à 0x0025 | | Modification temporaire (voir plus haut) |
-| 0x0028 | `80 01` | 24,0 °C |
-| 0x0030 | 14 octets ASCII | Texte libre affiché sur l'écran d'accueil (nom du logement) |
-| 0x0032 | `E0 01` | 30,0 °C |
-| 0x0040 | `10 03` | 49,0 °C = consigne eau chaude (confirmée par l'écran de la chaudière) |
-| 0x0043 à 0x0049 | `24 84 ...` | Programme 6:00 à 22:00 tous les jours (eau chaude ?) |
-| 0x004A à 0x0050 | `00 01 00 ...` | Marche/arrêt associés |
-| 0x0055, 0x0057 | u32 minutes depuis 2009 | Deux dates en mars 2020 (dernières vacances ?) |
-| 0x0058, 0x005C à 0x005E | `C0 00`, `A0 00`, `60 02`, `C0 03` | 12, 10, 38, 60 °C (bornes ou réglages chaudière) |
+Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes et manipulations).
+
+| Reg. | Nom ebusd (E7 C) | Observé | Confirmé |
+|---|---|---|---|
+| 0x02 | HeatingScheduleEnable | `01` | nom seul |
+| 0x03 | HeatingEnable (chauffage ON) | `01` | nom seul, à tester |
+| 0x04 | ? | `00` | non |
+| 0x05 à 0x0B | Monday..SundayHeatingTime (TTM ×7) | `2F 87 87…` = 7h50, 22h30 | oui (écran) |
+| 0x0C à 0x12 | Monday..SundayHeatingTemp (temp ×7) | 17, 19, 17… °C | oui (écran) |
+| 0x13 à 0x21 | absent de ebusd | 2ᵉ programme + marche/arrêt | non |
+| 0x22 | HeatingTempSet (consigne manuelle) | 19,0 °C | nom seul |
+| 0x23 | HeatingOverrideEnable | `01`/`00` | oui |
+| 0x24 | HeatingOverrideTemp | 20,0 °C | oui |
+| 0x25 | HeatingOverrideEndTime (DTM) | 07/12 14:00 | oui |
+| 0x26 à 0x29 | absents de ebusd | `00`, `00`, 24,0 °C, `00000000` | non |
+| 0x2A | KeyboardLockEnable | `00` | nom seul |
+| 0x2B | Contrast | `03` | nom seul |
+| 0x2C | Brightness | `03` | nom seul |
+| 0x2D | DateFormat | `01` → `00` au passage en `2026.12.07` | oui |
+| 0x2E | TimeDate (DTM) | 07/12/2026 13:21 au réglage de la date | oui |
+| 0x2F | Weekday | `00` = lundi | oui |
+| 0x30 | RoomName (14 caractères) | texte de l'écran d'accueil | oui |
+| 0x31 | Language | `02` = français | oui |
+| 0x32 | RoomTempMaxAllowed | 30,0 °C | nom seul |
+| 0x33 | RoomTempCorr | 0 | nom seul |
+| 0x36 | OutsideTempCorr | 0 | nom seul |
+| 0x38 | absent de ebusd | `00`, envoyé avec chaque modification | non |
+| 0x39 | RoomTempCorrFact | 0 | nom seul |
+| 0x3A | RoomTemp | température ambiante | oui |
+| 0x40 | DHWTempSet (consigne eau chaude) | 49,0 °C | oui (écran) |
+| 0x41 | DHWEnable | `01` | nom seul, à tester |
+| 0x42 | DHWScheduleEnable | `00` | nom seul |
+| 0x43 à 0x49 | Monday..SundayDHWTime (TTM ×7) | 6h00, 22h00 | nom seul |
+| 0x4A à 0x50 | Monday..SundayDHWState (onoff ×7) | `00 01 00…` | nom seul |
+| 0x51 | DHWOverrideEnable | `00` | nom seul |
+| 0x52 | DHWOverrideState | `00` | nom seul |
+| 0x53 | DHWOverrideEndTime (DTM) | 0 | nom seul |
+| 0x54 | VacationEnable | `00` | nom seul |
+| 0x55 | VacationStartTime (DTM) | 18/03/2020 8h25 | nom seul |
+| 0x56 | absent de ebusd | `01` | non |
+| 0x57 | VacationEndTime (DTM) | 19/03/2020 9h40 | nom seul |
+| 0x58 | VacationTempSet | 12,0 °C | nom seul |
+| 0x59 à 0x5B | absents de ebusd | `00`, `00`, `01` | non |
+| 0x5C | HeatCurve (÷100) | 160 = 1,60 | nom seul |
+| 0x5D | absent de ebusd | 38,0 °C | non |
+| 0x5E | DHWTempMaxAllowed | 60,0 °C | nom seul |
+| 0x5F | DHWScheduleOptEnable | `00` | nom seul |
+| 0x60 | DHWOptEnable | `01` | nom seul |
+| 0x61 | MaintenanceTel (13 caractères) | `FF`… (vide) | nom seul |
+
+ebusd liste aussi des registres que la relecture n'a pas envoyés : 0x3B DisplayedRoomTemp,
+0x3C OutsideTemp, 0x6B à 0x75 (options, courbe de chauffe auto, alarme maintenance), 0x7A à
+0x87 (programme de bouclage sanitaire).
 
 ### Horloge du thermostat
 
