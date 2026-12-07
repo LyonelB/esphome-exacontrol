@@ -193,3 +193,12 @@ registres de 0x0002 à 0x0061 (trames 15 -> 30, cmd 0E). Interprétation proviso
 Après un redémarrage, le thermostat affiche la bonne date et la bonne heure mais
 l'année 2009. Il code donc la fin de modification temporaire (0x0025) avec une
 date en 2009. Seule l'heure du jour (minutes modulo 1440) est fiable.
+
+### Relecture après changement de date (cmd 29)
+
+Quand on règle la date sur le thermostat, il écrit l'heure dans le récepteur
+(`B516 00 08 00 ss mm hh JJ MM js AA`), écrit `0x002D = 00`, puis le récepteur renvoie ses
+registres avec la commande `29` : `B509 29 NN RR RR valeur`. **Ici la valeur est en
+poids fort d'abord** (`24 00 01 30` = 19,0 °C, `25 00 00 07 7B C8`), et seuls les premiers
+octets sont significatifs (le reste ressemble à un tampon non effacé). Le changement de date
+a aussi mis fin à la modification temporaire (`0x0023 = 00`, puis `0x0038 = 00`).
