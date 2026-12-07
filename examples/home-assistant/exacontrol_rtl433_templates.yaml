@@ -157,7 +157,8 @@
         {%- set n = states('sensor.exacontrol_reponses_heure_par_heure') | int(0) -%}
         {%- set age = ((now() - as_datetime(last, None)).total_seconds() / 60) if as_datetime(last, None) else 9999 -%}
         {%- set resync_age = ((now() - as_datetime(resync, None)).total_seconds() / 60) if as_datetime(resync, None) else 9999 -%}
-        {%- if age > 30 -%}Perdue
+        {%- if age == 9999 -%}En attente
+        {%- elif age > 30 -%}Perdue
         {%- elif n > 8 or resync_age < 60 -%}Dégradée
         {%- else -%}Bonne
         {%- endif -%}
