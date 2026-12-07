@@ -94,6 +94,15 @@
             {%- for j in range(7) -%}{%- set ns.l = ns.l + [(value[2 * j] + value[2 * j + 1] * 256) / 16] -%}{%- endfor -%}
             {{ dict((old.items() | list) + [((reg | int - 12) | string, ns.l)]) }}
           {%- else -%}{{ old }}{%- endif -%}
+        # Reception time of each day's times ("h0".."h6") and temperatures ("t0".."t6").
+        prog_r: >-
+          {%- set old = state_attr('sensor.exacontrol_programme_chauffage', 'recu') or {} -%}
+          {%- set r = reg | int -%}
+          {%- if frame[8] == 14 and 5 <= r <= 11 and value | length >= 7 -%}
+            {{ dict((old.items() | list) + [('h' ~ (r - 5), now().strftime('%d/%m %H:%M'))]) }}
+          {%- elif frame[8] == 14 and 12 <= r <= 18 and value | length >= 14 -%}
+            {{ dict((old.items() | list) + [('t' ~ (r - 12), now().strftime('%d/%m %H:%M'))]) }}
+          {%- else -%}{{ old }}{%- endif -%}
         # Current programme slot for today: [temperature, start minute, end minute], or [].
         prog_slot: >-
           {%- set d = now().weekday() | string -%}
@@ -130,14 +139,8 @@
       unit_of_measurement: "°C"
       device_class: temperature
       state: >-
-        {#- Without a temporary change, the receiver follows the programme: the thermostat
-            does not always resend the setpoint when a change ends. -#}
-        {%- set ended = reg | int == 35 and value | length >= 1 and value[0] == 0 -%}
-        {%- set off = ended or (reg | int != 35 and is_state('binary_sensor.exacontrol_modification_temporaire', 'off')) -%}
         {%- if reg | int == 36 and value | length >= 2 -%}
           {{ ((value[0] + value[1] * 256) / 16) | round(1) }}
-        {%- elif off and prog_slot | length == 3 -%}
-          {{ prog_slot[0] | round(1) }}
         {%- else -%}{{ this.state }}{%- endif -%}
     - name: "Exacontrol consigne jusqu'à"
       unique_id: exacontrol_consigne_jusqua
@@ -201,9 +204,51 @@
           {{ jours[now().weekday()] }} {{ '%g' % temp }}° {{ '%dh%02d' % (a // 60, a % 60) }} → {{ '%dh%02d' % (b // 60, b % 60) }}
         {%- else -%}En attente{%- endif -%}
       attributes:
-        temperature: "{{ prog_slot[0] if prog_slot | length == 3 else none }}"
+        Lundi: >-
+          {%- set k = '0' -%}
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h0', '?') }})
+          {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t0', '?') }})
+          {%- else -%}températures non reçues{%- endif -%}
+        Mardi: >-
+          {%- set k = '1' -%}
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h1', '?') }})
+          {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t1', '?') }})
+          {%- else -%}températures non reçues{%- endif -%}
+        Mercredi: >-
+          {%- set k = '2' -%}
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h2', '?') }})
+          {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t2', '?') }})
+          {%- else -%}températures non reçues{%- endif -%}
+        Jeudi: >-
+          {%- set k = '3' -%}
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h3', '?') }})
+          {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t3', '?') }})
+          {%- else -%}températures non reçues{%- endif -%}
+        Vendredi: >-
+          {%- set k = '4' -%}
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h4', '?') }})
+          {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t4', '?') }})
+          {%- else -%}températures non reçues{%- endif -%}
+        Samedi: >-
+          {%- set k = '5' -%}
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h5', '?') }})
+          {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t5', '?') }})
+          {%- else -%}températures non reçues{%- endif -%}
+        Dimanche: >-
+          {%- set k = '6' -%}
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h6', '?') }})
+          {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t6', '?') }})
+          {%- else -%}températures non reçues{%- endif -%}
         heures: "{{ prog_h }}"
         temperatures: "{{ prog_t }}"
+        recu: "{{ prog_r }}"
   binary_sensor:
     - name: "Exacontrol modification temporaire"
       unique_id: exacontrol_modif_temporaire
