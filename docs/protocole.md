@@ -101,11 +101,12 @@ Le récepteur répond (champs en BCD) :
 Exemple : `00 00 20 15 06 12 06 26` = 15:20:00 le 06/12/2026, jour de semaine 6 (dimanche si
 lundi = 0).
 
-Les 8 derniers octets sont inconnus. Observé le 06/12/2026 : `04 00 00 00 72 00 00 00`
-l'après-midi (environ 4 °C dehors), `04 00 00 00 80 00 00 00` le soir (3 °C affichés).
-L'octet `72`/`80` augmente quand la température extérieure baisse : ce n'est donc
-probablement pas elle. *Hypothèse à vérifier* : le premier octet (`04`) serait la température
-extérieure en degrés entiers.
+Les 8 octets suivants : `TT 00 00 00 XX 00 00 00`.
+
+- **`TT` = température extérieure en degrés entiers (signé)**, relayée par le récepteur
+  depuis la sonde extérieure radio. Observé le 06-07/12/2026 : `04` l'après-midi (environ
+  4 °C), `03` le soir (3 °C affichés par le thermostat), `02` le lendemain matin.
+- `XX` : inconnu (`72`, `80`, `A0` observés, sans lien évident avec la température).
 
 **L'horloge du récepteur (donc de la chaudière) fait foi.** Après un redémarrage, le thermostat
 perd la date : on l'a vu annoncer une fin de validité au « 06/12/2009 22:50 » avant de
@@ -150,7 +151,7 @@ ses accusés de réception.
 ## 6. Reste à étudier
 
 - l'eau chaude sanitaire (réglages et registres correspondants) ;
-- la sonde extérieure radio (elle est appairée au récepteur, pas au thermostat) ;
+- la sonde extérieure : sa valeur arrive au thermostat dans la réponse date/heure (octet `TT`), à confirmer sur une plus grande plage de températures, y compris négatives ;
 - les réponses à la rafale `29` après un redémarrage ;
 - le comportement du récepteur après une coupure de courant de la chaudière ;
 - le comportement du récepteur quand le thermostat ne répond plus (mode secours ?).

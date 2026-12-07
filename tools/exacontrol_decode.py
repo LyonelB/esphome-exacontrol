@@ -110,6 +110,24 @@ def describe(p):
 
 
 def decode_bits(bits):
+    """Decode, and if the CRC fails try to repair a single slipped bit (one bit too many
+    or too few in a long run, a common demodulation error on weak signals)."""
+    res = decode_bits_raw(bits)
+    if res is None or res[0] == "OK":
+        return res
+    pos = bits.find(SYNC)
+    if pos < 0:
+        return res
+    start = pos + 32
+    for i in range(start, len(bits)):
+        for cand in (bits[:i] + bits[i + 1:], bits[:i] + bits[i] + bits[i:]):
+            r = decode_bits_raw(cand)
+            if r and r[0] == "OK":
+                return "FIXED", r[1]
+    return res
+
+
+def decode_bits_raw(bits):
     """Find the sync word, de-whiten, check CRC. Returns (status, frame bytes) or None."""
     pos = bits.find(SYNC)
     if pos < 0:
@@ -174,7 +192,7 @@ def main():
             if status != "OK" and not args.all:
                 continue
             raw = " ".join(f"{x:02X}" for x in frame)
-            meaning = describe(frame[1:]) if status == "OK" else ""
+            meaning = describe(frame[1:]) if status in ("OK", "FIXED") else ""
             print(f"{when}  {status:5} {raw}\n          {meaning}" if meaning else f"{when}  {status:5} {raw}")
 
 
