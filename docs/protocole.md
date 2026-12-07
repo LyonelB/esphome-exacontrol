@@ -156,6 +156,20 @@ ses accusés de réception.
 - le comportement du récepteur après une coupure de courant de la chaudière ;
 - le comportement du récepteur quand le thermostat ne répond plus (mode secours ?).
 
+### Test : thermostat muet pendant une modification temporaire (07/12/2026)
+
+Modification à 22 °C jusqu'à 18:40, piles du thermostat retirées à 18:20.
+
+- Le récepteur n'émet plus rien : il ne parle que pour répondre au thermostat.
+- 18:27 et 18:35 : la chaudière chauffe toujours (flamme, départ 54 °C). Le récepteur garde
+  la consigne sans le thermostat.
+- 18:44 : plus de demande de chauffe (départ affiché 10 °C), alors que le programme (19 °C)
+  est sous la température de la pièce.
+
+L'arrêt se situe entre 18:35 et 18:44. Il peut venir de l'heure de fin (18:40) appliquée par
+le récepteur, ou d'un délai d'environ 20 minutes sans nouvelles du thermostat, qui tombe aussi
+vers 18:40. À départager avec une heure de fin plus lointaine.
+
 ## Sonde extérieure radio
 
 D'après un retour d'expérience sur le forum Futura-Sciences (sonde Saunier Duval sans fil,
