@@ -208,13 +208,8 @@
     - name: "Exacontrol modification temporaire"
       unique_id: exacontrol_modif_temporaire
       state: >-
-        {#- The end of a change is not always received: on the 5-minute tick, a change
-            whose end time is past by more than 5 minutes is considered over. -#}
-        {%- set u = as_datetime(states('sensor.exacontrol_consigne_jusqu_a'), None) -%}
         {%- if reg | int == 35 and value | length >= 1 -%}
           {{ value[0] != 0 }}
-        {%- elif trigger.id == 'tick' and u is not none and now() > u + timedelta(minutes=5) -%}
-          false
         {%- else -%}{{ this.state == 'on' }}{%- endif -%}
 
 # Link quality between the thermostat and the boiler receiver.
