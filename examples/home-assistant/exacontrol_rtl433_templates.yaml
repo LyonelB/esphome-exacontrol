@@ -71,7 +71,7 @@
           {%- else -%}0{%- endif -%}
         value: >-
           {%- if reg | int > 0 and frame[8] == 41 -%}
-            {%- set k = {3: 1, 35: 1, 36: 2, 37: 4, 42: 1, 43: 1, 44: 1, 45: 1, 49: 1, 64: 2, 65: 1, 84: 1, 85: 4, 87: 4, 88: 2}.get(reg | int, 0) -%}
+            {%- set k = {2: 1, 3: 1, 35: 1, 36: 2, 37: 4, 42: 1, 43: 1, 44: 1, 45: 1, 49: 1, 64: 2, 65: 1, 84: 1, 85: 4, 87: 4, 88: 2}.get(reg | int, 0) -%}
             {{ (data[2:2 + k] | reverse | list) if k > 0 and data | length >= 2 + k else [] }}
           {%- elif reg | int > 0 -%}
             {{ data[3:] if data[0] == 14 else data[2:-1] }}
@@ -88,7 +88,7 @@
         # Menu registers (as received, little-endian), kept in sensor.exacontrol_menu.
         menu_raw: >-
           {%- set old = state_attr('sensor.exacontrol_menu', 'registres') or {} -%}
-          {%- if reg | int in [3, 42, 43, 44, 45, 48, 49, 64, 65, 84, 85, 87, 88] and value | length > 0 -%}
+          {%- if reg | int in [2, 3, 42, 43, 44, 45, 48, 49, 64, 65, 84, 85, 87, 88] and value | length > 0 -%}
             {{ dict((old.items() | list) + [((reg | int) | string, value)]) }}
           {%- else -%}{{ old }}{%- endif -%}
         # Heating programme, kept in the attributes of sensor.exacontrol_programme_chauffage.
@@ -243,6 +243,7 @@
         Chauffage {{ ('ON' if ch[0] else 'OFF') if ch else '?' }} · Eau chaude {{ ('ON' if ec[0] else 'OFF') if ec else '?' }} · Absence {{ ('ON' if ab[0] else 'OFF') if ab else '?' }}
       attributes:
         Chauffage: "{%- set v = menu_raw.get('3') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
+        Programme: "{%- set v = menu_raw.get('2') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
         Eau chaude: "{%- set v = menu_raw.get('65') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
         Eau chaude température: "{%- set v = menu_raw.get('64') -%}{{ ('%g °C' % ((v[0] + v[1] * 256) / 16)) if v and v | length >= 2 else 'non reçu' }}"
         Absence: "{%- set v = menu_raw.get('84') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
@@ -439,3 +440,50 @@
           {%- if d is none -%}jamais reçu
           {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
           {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
+
+# Menu of the Exacontrol, read-only, one entity per line (values from sensor.exacontrol_menu).
+- sensor:
+    - name: "Exacontrol menu chauffage"
+      unique_id: exacontrol_menu_chauffage
+      icon: mdi:radiator
+      state: "{{ state_attr('sensor.exacontrol_menu', 'Chauffage') or 'non reçu' }}"
+    - name: "Exacontrol menu programme"
+      unique_id: exacontrol_menu_programme
+      icon: mdi:calendar-clock
+      state: "{{ state_attr('sensor.exacontrol_menu', 'Programme') or 'non reçu' }}"
+    - name: "Exacontrol menu eau chaude"
+      unique_id: exacontrol_menu_eau_chaude
+      icon: mdi:water-boiler
+      state: "{{ state_attr('sensor.exacontrol_menu', 'Eau chaude') or 'non reçu' }}"
+    - name: "Exacontrol menu eau chaude température"
+      unique_id: exacontrol_menu_eau_chaude_temperature
+      icon: mdi:thermometer-water
+      state: "{{ state_attr('sensor.exacontrol_menu', 'Eau chaude température') or 'non reçu' }}"
+    - name: "Exacontrol menu absence"
+      unique_id: exacontrol_menu_absence
+      icon: mdi:bag-suitcase
+      state: "{{ state_attr('sensor.exacontrol_menu', 'Absence') or 'non reçu' }}"
+    - name: "Exacontrol menu langue"
+      unique_id: exacontrol_menu_langue
+      icon: mdi:translate
+      state: "{{ state_attr('sensor.exacontrol_menu', 'Langue') or 'non reçu' }}"
+    - name: "Exacontrol menu nom appareil"
+      unique_id: exacontrol_menu_nom_appareil
+      icon: mdi:rename
+      state: "{{ state_attr('sensor.exacontrol_menu', 'Nom appareil') or 'non reçu' }}"
+    - name: "Exacontrol menu modif tempor"
+      unique_id: exacontrol_menu_modif_tempor
+      icon: mdi:timer-edit-outline
+      state: >-
+        {%- set b = states('binary_sensor.exacontrol_modification_temporaire') -%}
+        {{ 'ON' if b == 'on' else ('OFF' if b == 'off' else 'non reçu') }}
+    - name: "Exacontrol menu écran"
+      unique_id: exacontrol_menu_ecran
+      icon: mdi:brightness-6
+      state: >-
+        Contraste {{ state_attr('sensor.exacontrol_menu', 'Contraste') or 'non reçu' }} · Luminosité {{ state_attr('sensor.exacontrol_menu', 'Luminosité') or 'non reçu' }}
+    - name: "Exacontrol menu à propos"
+      unique_id: exacontrol_menu_a_propos
+      icon: mdi:information-outline
+      # Not transmitted by radio: copied from the "A propos" screen of the thermostat.
+      state: "ExaControl E7R, version 2.3, zone 1 (relevé à l'écran)"
