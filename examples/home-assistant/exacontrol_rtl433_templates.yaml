@@ -71,7 +71,7 @@
           {%- else -%}0{%- endif -%}
         value: >-
           {%- if reg | int > 0 and frame[8] == 41 -%}
-            {%- set k = {35: 1, 36: 2, 37: 4}.get(reg | int, 0) -%}
+            {%- set k = {3: 1, 35: 1, 36: 2, 37: 4, 42: 1, 43: 1, 44: 1, 45: 1, 49: 1, 64: 2, 65: 1, 84: 1, 85: 4, 87: 4, 88: 2}.get(reg | int, 0) -%}
             {{ (data[2:2 + k] | reverse | list) if k > 0 and data | length >= 2 + k else [] }}
           {%- elif reg | int > 0 -%}
             {{ data[3:] if data[0] == 14 else data[2:-1] }}
@@ -85,6 +85,12 @@
              + (['fin'] if r == 37 and l >= 4 else [])
              + (['modif'] if r == 35 and l >= 1 else [])
              + (['heure'] if sb == 22 and src == 21 and data | length >= 9 else []) }}
+        # Menu registers (as received, little-endian), kept in sensor.exacontrol_menu.
+        menu_raw: >-
+          {%- set old = state_attr('sensor.exacontrol_menu', 'registres') or {} -%}
+          {%- if reg | int in [3, 42, 43, 44, 45, 48, 49, 64, 65, 84, 85, 87, 88] and value | length > 0 -%}
+            {{ dict((old.items() | list) + [((reg | int) | string, value)]) }}
+          {%- else -%}{{ old }}{%- endif -%}
         # Heating programme, kept in the attributes of sensor.exacontrol_programme_chauffage.
         # Registers 0x05..0x0B (Monday..Sunday): 7 switch times in 10-minute steps.
         # Registers 0x0C..0x12 (Monday..Sunday): 7 temperatures (u16 LE, 1/16 C).
@@ -209,14 +215,64 @@
           {%- if d is none -%}jamais reçu
           {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
           {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
+    - name: "Exacontrol date chaudière"
+      unique_id: exacontrol_date_chaudiere
+      icon: mdi:calendar
+      # Date from the receiver, in the format chosen on the thermostat (register 0x2D:
+      # 0 = AAAA.MM.JJ, 1 = JJ.MM.AAAA).
+      state: >-
+        {%- if sb == 22 and src == 21 and data | length >= 8 -%}
+          {%- set f = (menu_raw.get('45') or [1])[0] -%}
+          {{ ('20%02x.%02x.%02x' | format(data[7], data[5], data[4])) if f == 0 else ('%02x.%02x.20%02x' | format(data[4], data[5], data[7])) }}
+        {%- else -%}{{ this.state }}{%- endif -%}
+      attributes:
+        jour: >-
+          {%- set jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'] -%}
+          {%- if sb == 22 and src == 21 and data | length >= 8 and data[6] < 7 -%}{{ jours[data[6]] }}
+          {%- else -%}{{ this.attributes.get('jour') }}{%- endif -%}
+        heure: >-
+          {%- if sb == 22 and src == 21 and data | length >= 8 -%}{{ '%02x:%02x' | format(data[3], data[2]) }}
+          {%- else -%}{{ this.attributes.get('heure') }}{%- endif -%}
+    # Read-only copy of the Exacontrol menu, from the registers received so far.
+    - name: "Exacontrol menu"
+      unique_id: exacontrol_menu
+      icon: mdi:menu
+      state: >-
+        {%- set r = menu_raw -%}
+        {%- set ch = r.get('3') -%}{%- set ec = r.get('65') -%}{%- set ab = r.get('84') -%}
+        Chauffage {{ ('ON' if ch[0] else 'OFF') if ch else '?' }} · Eau chaude {{ ('ON' if ec[0] else 'OFF') if ec else '?' }} · Absence {{ ('ON' if ab[0] else 'OFF') if ab else '?' }}
+      attributes:
+        Chauffage: "{%- set v = menu_raw.get('3') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
+        Eau chaude: "{%- set v = menu_raw.get('65') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
+        Eau chaude température: "{%- set v = menu_raw.get('64') -%}{{ ('%g °C' % ((v[0] + v[1] * 256) / 16)) if v and v | length >= 2 else 'non reçu' }}"
+        Absence: "{%- set v = menu_raw.get('84') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
+        Absence début: >-
+          {%- set v = menu_raw.get('85') -%}
+          {%- if v and v | length >= 4 -%}{{ (as_datetime('2009-01-01T00:00:00') + timedelta(minutes=v[0] + v[1] * 256 + v[2] * 65536 + v[3] * 16777216)).strftime('%d/%m/%Y %H:%M') }}
+          {%- else -%}non reçu{%- endif -%}
+        Absence fin: >-
+          {%- set v = menu_raw.get('87') -%}
+          {%- if v and v | length >= 4 -%}{{ (as_datetime('2009-01-01T00:00:00') + timedelta(minutes=v[0] + v[1] * 256 + v[2] * 65536 + v[3] * 16777216)).strftime('%d/%m/%Y %H:%M') }}
+          {%- else -%}non reçu{%- endif -%}
+        Absence température: "{%- set v = menu_raw.get('88') -%}{{ ('%g °C' % ((v[0] + v[1] * 256) / 16)) if v and v | length >= 2 else 'non reçu' }}"
+        Langue: >-
+          {%- set l = ['Deutsch', 'English', 'Français', 'Italiano', 'Vlaams', 'Nederlands', 'Español', 'Català', 'Euskara', 'Galego'] -%}
+          {%- set v = menu_raw.get('49') -%}{{ (l[v[0]] if v[0] < l | length else v[0]) if v else 'non reçu' }}
+        Nom appareil: >-
+          {%- set v = menu_raw.get('48') -%}
+          {%- set a = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~" -%}
+          {%- if v and v | length > 1 -%}{% for b in v if 32 <= b < 127 %}{{ a[b - 32] }}{% endfor %}{%- else -%}non reçu{%- endif -%}
+        Verrou clavier: "{%- set v = menu_raw.get('42') -%}{{ ('ON' if v[0] else 'OFF') if v else 'non reçu' }}"
+        Contraste: "{%- set v = menu_raw.get('43') -%}{{ v[0] if v else 'non reçu' }}"
+        Luminosité: "{%- set v = menu_raw.get('44') -%}{{ v[0] if v else 'non reçu' }}"
+        Format date: "{%- set v = menu_raw.get('45') -%}{{ ('AAAA.MM.JJ' if v[0] == 0 else 'JJ.MM.AAAA') if v else 'non reçu' }}"
+        registres: "{{ menu_raw }}"
     - name: "Exacontrol heure chaudière"
       unique_id: exacontrol_heure_chaudiere
       state: >-
         {%- if sb == 22 and src == 21 and data | length >= 8 -%}
           {{ '%02x:%02x' | format(data[3], data[2]) }}
         {%- else -%}{{ this.state }}{%- endif -%}
-    # Link quality: the receiver answers every thermostat request. Normally 6 date/time
-    # answers per hour; more means the thermostat repeats because it misses the answers.
       attributes:
         recu_le: >-
           {{ now().isoformat() if 'heure' in recu else this.attributes.get('recu_le') }}
@@ -226,6 +282,8 @@
           {%- if d is none -%}jamais reçu
           {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
           {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
+    # Link quality: the receiver answers every thermostat request. Normally 6 date/time
+    # answers per hour; more means the thermostat repeats because it misses the answers.
     - name: "Exacontrol réponses heure par heure"
       unique_id: exacontrol_reponses_heure
       unit_of_measurement: "/h"
