@@ -106,7 +106,13 @@ Les 8 octets suivants : `TT 00 00 00 XX 00 00 00`.
 - **`TT` = température extérieure en degrés entiers (signé)**, relayée par le récepteur
   depuis la sonde extérieure radio. Observé le 06-07/12/2026 : `04` l'après-midi (environ
   4 °C), `03` le soir (3 °C affichés par le thermostat), `02` le lendemain matin.
-- `XX` : inconnu (`72`, `80`, `A0` observés, sans lien évident avec la température).
+- `XX` : **ne reflète pas l'état de la chaudière**. Sur 30 heures (07/12/2026), il reste fixe
+  pendant des heures (`CF` de 14:10 à 17:51, chauffe ou pas) et change juste après chaque
+  modification de réglage (modification temporaire, programme, eau chaude, absence, date).
+  *Hypothèse* : compteur ou somme de contrôle de la configuration du récepteur, qui permet au
+  thermostat de savoir qu'il doit relire.
+- Les octets à `00` pourraient porter les codes défaut de la chaudière (la notice indique que le
+  thermostat affiche des messages de la chaudière) : à vérifier lors d'un défaut.
 
 **L'horloge du récepteur (donc de la chaudière) fait foi.** Après un redémarrage, le thermostat
 perd la date : on l'a vu annoncer une fin de validité au « 06/12/2009 22:50 » avant de
