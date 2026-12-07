@@ -156,6 +156,20 @@ ses accusés de réception.
 - le comportement du récepteur après une coupure de courant de la chaudière ;
 - le comportement du récepteur quand le thermostat ne répond plus (mode secours ?).
 
+## Sonde extérieure radio
+
+D'après un retour d'expérience sur le forum Futura-Sciences (sonde Saunier Duval sans fil,
+identique à la Vaillant VR21 sans le récepteur d'heure DCF77) : microcontrôleur PIC16F916,
+émetteur-récepteur **CC1101** (dont le capteur de température interne sert de mesure), pile
+rechargeable d'environ 3 V et panneau solaire, quartz 32,768 kHz (panne connue). L'appairage se
+lance depuis le récepteur de la chaudière, puis avec le bouton au dos de la sonde (la LED verte
+clignote environ 30 s).
+
+Elle dialogue avec le récepteur, pas avec le thermostat. Aucune trame venant d'une autre adresse
+que `30` ou `15` n'a été captée en 30 heures d'écoute à 868,28 MHz : la sonde émet peut-être sur
+un autre canal ou à un autre débit, ou trop faiblement pour la clé placée près du récepteur. Le
+thermostat ne reçoit la température extérieure qu'en degrés entiers, dans la réponse horaire.
+
 ## 7. Capturer soi-même
 
 Avec une clé RTL-SDR et [rtl_433](https://github.com/merbanan/rtl_433), au plus près de la
