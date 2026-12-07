@@ -94,6 +94,26 @@
             {%- for j in range(7) -%}{%- set ns.l = ns.l + [(value[2 * j] + value[2 * j + 1] * 256) / 16] -%}{%- endfor -%}
             {{ dict((old.items() | list) + [((reg | int - 12) | string, ns.l)]) }}
           {%- else -%}{{ old }}{%- endif -%}
+        # Current programme slot for today: [temperature, start minute, end minute], or [].
+        prog_slot: >-
+          {%- set d = now().weekday() | string -%}
+          {%- if d in prog_h and d in prog_t -%}
+          {%- set h = prog_h[d] -%}
+          {%- set t = prog_t[d] -%}
+          {%- set m = now().hour * 60 + now().minute -%}
+          {%- set ns = namespace(i=7) -%}
+          {%- for x in h -%}{%- if ns.i == 7 and m < x -%}{%- set ns.i = loop.index0 -%}{%- endif -%}{%- endfor -%}
+          {%- set prev = prog_h.get(((now().weekday() + 6) % 7) | string, h) -%}
+          {%- set nxt = prog_h.get(((now().weekday() + 1) % 7) | string, h) -%}
+          {%- if ns.i == 0 -%}
+            {%- set a, b, temp = prev[6], h[0], t[0] -%}
+          {%- elif ns.i == 7 -%}
+            {%- set a, b, temp = h[6], nxt[0], t[0] -%}
+          {%- else -%}
+            {%- set a, b, temp = h[ns.i - 1], h[ns.i], t[ns.i] -%}
+          {%- endif -%}
+            {{ [temp, a, b] }}
+          {%- else -%}[]{%- endif -%}
   sensor:
     - name: "Exacontrol température ambiante"
       unique_id: exacontrol_temperature_ambiante
@@ -110,8 +130,14 @@
       unit_of_measurement: "°C"
       device_class: temperature
       state: >-
+        {#- Without a temporary change, the receiver follows the programme: the thermostat
+            does not always resend the setpoint when a change ends. -#}
+        {%- set ended = reg | int == 35 and value | length >= 1 and value[0] == 0 -%}
+        {%- set off = ended or (reg | int != 35 and is_state('binary_sensor.exacontrol_modification_temporaire', 'off')) -%}
         {%- if reg | int == 36 and value | length >= 2 -%}
           {{ ((value[0] + value[1] * 256) / 16) | round(1) }}
+        {%- elif off and prog_slot | length == 3 -%}
+          {{ prog_slot[0] | round(1) }}
         {%- else -%}{{ this.state }}{%- endif -%}
     - name: "Exacontrol consigne jusqu'à"
       unique_id: exacontrol_consigne_jusqua
@@ -169,25 +195,13 @@
       unique_id: exacontrol_programme_chauffage
       icon: mdi:calendar-clock
       state: >-
-        {%- set d = now().weekday() | string -%}
-        {%- if d in prog_h and d in prog_t -%}
-          {%- set h = prog_h[d] -%}
-          {%- set t = prog_t[d] -%}
-          {%- set m = now().hour * 60 + now().minute -%}
-          {%- set ns = namespace(i=7) -%}
-          {%- for x in h -%}{%- if ns.i == 7 and m < x -%}{%- set ns.i = loop.index0 -%}{%- endif -%}{%- endfor -%}
-          {%- set prev = prog_h.get(((now().weekday() + 6) % 7) | string, h) -%}
-          {%- set nxt = prog_h.get(((now().weekday() + 1) % 7) | string, h) -%}
-          {%- if ns.i == 0 -%}
-            {%- set a, b, temp = prev[6], h[0], t[0] -%}
-          {%- elif ns.i == 7 -%}
-            {%- set a, b, temp = h[6], nxt[0], t[0] -%}
-          {%- else -%}
-            {%- set a, b, temp = h[ns.i - 1], h[ns.i], t[ns.i] -%}
-          {%- endif -%}
-          {{ '%g' % temp }}° {{ '%d:%02d' % (a // 60, a % 60) }} → {{ '%d:%02d' % (b // 60, b % 60) }}
+        {%- if prog_slot | length == 3 -%}
+          {%- set jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'] -%}
+          {%- set temp, a, b = prog_slot -%}
+          {{ jours[now().weekday()] }} {{ '%g' % temp }}° {{ '%dh%02d' % (a // 60, a % 60) }} → {{ '%dh%02d' % (b // 60, b % 60) }}
         {%- else -%}En attente{%- endif -%}
       attributes:
+        temperature: "{{ prog_slot[0] if prog_slot | length == 3 else none }}"
         heures: "{{ prog_h }}"
         temperatures: "{{ prog_t }}"
   binary_sensor:
