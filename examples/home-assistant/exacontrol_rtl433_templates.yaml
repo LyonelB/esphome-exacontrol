@@ -10,12 +10,17 @@
 - trigger:
     - trigger: state
       entity_id: sensor.exacontrol_trame_brute
+      id: frame
+    # Every 5 minutes, to age the link counters even without frames.
+    - trigger: time_pattern
+      minutes: "/5"
+      id: tick
   action:
     - variables:
         # Your network id (4 bytes), as printed by tools/exacontrol_decode.py
         network: [0xA1, 0xB2, 0xC3, 0xD4]
         frame: >-
-          {%- set raw = trigger.to_state.state | default('') -%}
+          {%- set raw = trigger.to_state.state if trigger.id == 'frame' else '' -%}
           {%- set out = namespace(d=[]) -%}
           {%- if '|{' in raw and '}' in raw -%}
             {%- set n = raw.split('|{')[1].split('}')[0] | int(0) -%}
@@ -109,6 +114,30 @@
         {%- if sb == 22 and src == 21 and data | length >= 8 -%}
           {{ '%02x:%02x' | format(data[3], data[2]) }}
         {%- else -%}{{ this.state }}{%- endif -%}
+    # Link quality: the receiver answers every thermostat request. Normally 6 date/time
+    # answers per hour; more means the thermostat repeats because it misses the answers.
+    - name: "Exacontrol réponses heure par heure"
+      unique_id: exacontrol_reponses_heure
+      unit_of_measurement: "/h"
+      state_class: measurement
+      state: >-
+        {%- set keep = (this.attributes.times | default([])) | select('gt', (now() - timedelta(hours=1)).isoformat()) | list -%}
+        {%- set new = keep + ([now().isoformat()] if (sb == 22 and src == 21) else []) -%}
+        {{ new | length }}
+      attributes:
+        times: >-
+          {%- set keep = (this.attributes.times | default([])) | select('gt', (now() - timedelta(hours=1)).isoformat()) | list -%}
+          {{ keep + ([now().isoformat()] if (sb == 22 and src == 21) else []) }}
+    - name: "Exacontrol dernière réponse récepteur"
+      unique_id: exacontrol_derniere_reponse_recepteur
+      device_class: timestamp
+      state: >-
+        {%- if src == 21 -%}{{ now().isoformat() }}{%- else -%}{{ this.state }}{%- endif -%}
+    - name: "Exacontrol dernière resynchronisation"
+      unique_id: exacontrol_derniere_resynchronisation
+      device_class: timestamp
+      state: >-
+        {%- if frame | length >= 10 and frame[7] == 9 and frame[8] == 41 -%}{{ now().isoformat() }}{%- else -%}{{ this.state }}{%- endif -%}
   binary_sensor:
     - name: "Exacontrol modification temporaire"
       unique_id: exacontrol_modif_temporaire
@@ -116,6 +145,26 @@
         {%- if reg | int == 35 and value | length >= 1 -%}
           {{ value[0] != 0 }}
         {%- else -%}{{ this.state == 'on' }}{%- endif -%}
+
+# Link quality between the thermostat and the boiler receiver.
+- sensor:
+    - name: "Exacontrol qualité de liaison"
+      unique_id: exacontrol_qualite_liaison
+      icon: mdi:access-point-network
+      state: >-
+        {%- set last = states('sensor.exacontrol_derniere_reponse_recepteur') -%}
+        {%- set resync = states('sensor.exacontrol_derniere_resynchronisation') -%}
+        {%- set n = states('sensor.exacontrol_reponses_heure_par_heure') | int(0) -%}
+        {%- set age = ((now() - as_datetime(last, None)).total_seconds() / 60) if as_datetime(last, None) else 9999 -%}
+        {%- set resync_age = ((now() - as_datetime(resync, None)).total_seconds() / 60) if as_datetime(resync, None) else 9999 -%}
+        {%- if age > 30 -%}Perdue
+        {%- elif n > 8 or resync_age < 60 -%}Dégradée
+        {%- else -%}Bonne
+        {%- endif -%}
+      attributes:
+        reponses_par_heure: "{{ states('sensor.exacontrol_reponses_heure_par_heure') }}"
+        derniere_reponse: "{{ states('sensor.exacontrol_derniere_reponse_recepteur') }}"
+        derniere_resynchronisation: "{{ states('sensor.exacontrol_derniere_resynchronisation') }}"
 
 # What the Exacontrol shows: setpoint, and the end time of a temporary override.
 # (The program time slots are not decoded yet.)
