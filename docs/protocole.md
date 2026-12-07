@@ -173,7 +173,7 @@ registres de 0x0002 à 0x0061 (trames 15 -> 30, cmd 0E). Interprétation proviso
 
 | Registre | Valeur observée | Hypothèse |
 |---|---|---|
-| 0x0005 à 0x000B | `2F 87 87 87 87 87 87` ... `30 84 84 ...` | Programme chauffage, 1 registre par jour : heures de bascule en pas de 10 min (0x2F = 7:50, 0x30 = 8:00, 0x84 = 22:00, 0x87 = 22:30), complété par répétition |
+| 0x0005 à 0x000B | `2F 87 87 87 87 87 87` ... `30 84 84 ...` | Programme chauffage, 1 registre par jour, du lundi (0x0005) au dimanche (0x000B), confirmé par l'écran « PROG CHAUFFAGE 19°C → 22:30 » un lundi : heures de bascule en pas de 10 min (0x2F = 7:50, 0x30 = 8:00, 0x84 = 22:00, 0x87 = 22:30), complété par répétition |
 | 0x000C à 0x0012 | `10 01 30 01 10 01 ...` | Températures associées aux plages (u16 LE /16 : 0x0110 = 17,0 °C, 0x0130 = 19,0 °C) |
 | 0x0014 à 0x001A | `27 33 6C 84 ...` (5 jours), `33 84 ...` (2 jours) | Second programme horaire : 6:30, 8:30, 18:00, 22:00 en semaine, 8:30 à 22:00 le week-end |
 | 0x001B à 0x0021 | `00 01 00 01 00 00 00` | Marche/arrêt associés aux plages du second programme |
