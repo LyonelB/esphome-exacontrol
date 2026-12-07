@@ -194,7 +194,7 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 | Reg. | Nom ebusd (E7 C) | Observé | Confirmé |
 |---|---|---|---|
 | 0x02 | HeatingScheduleEnable | `01` | nom seul |
-| 0x03 | HeatingEnable (chauffage ON) | `01` | nom seul, à tester |
+| 0x03 | HeatingEnable (chauffage ON) | `00` OFF / `01` ON | oui (07/12 17:56) |
 | 0x04 | ? | `00` | non |
 | 0x05 à 0x0B | Monday..SundayHeatingTime (TTM ×7) | `2F 87 87…` = 7h50, 22h30 | oui (écran) |
 | 0x0C à 0x12 | Monday..SundayHeatingTemp (temp ×7) | 17, 19, 17… °C | oui (écran) |
@@ -218,19 +218,19 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 | 0x38 | absent de ebusd | `00`, envoyé avec chaque modification | non |
 | 0x39 | RoomTempCorrFact | 0 | nom seul |
 | 0x3A | RoomTemp | température ambiante | oui |
-| 0x40 | DHWTempSet (consigne eau chaude) | 49,0 °C | oui (écran) |
-| 0x41 | DHWEnable | `01` | nom seul, à tester |
+| 0x40 | DHWTempSet (consigne eau chaude) | 49 → 50 → 49 °C | oui (07/12 17:55) |
+| 0x41 | DHWEnable | `00` OFF / `01` ON | oui (07/12 17:54) |
 | 0x42 | DHWScheduleEnable | `00` | nom seul |
 | 0x43 à 0x49 | Monday..SundayDHWTime (TTM ×7) | 6h00, 22h00 | nom seul |
 | 0x4A à 0x50 | Monday..SundayDHWState (onoff ×7) | `00 01 00…` | nom seul |
 | 0x51 | DHWOverrideEnable | `00` | nom seul |
 | 0x52 | DHWOverrideState | `00` | nom seul |
 | 0x53 | DHWOverrideEndTime (DTM) | 0 | nom seul |
-| 0x54 | VacationEnable | `00` | nom seul |
-| 0x55 | VacationStartTime (DTM) | 18/03/2020 8h25 | nom seul |
-| 0x56 | absent de ebusd | `01` | non |
-| 0x57 | VacationEndTime (DTM) | 19/03/2020 9h40 | nom seul |
-| 0x58 | VacationTempSet | 12,0 °C | nom seul |
+| 0x54 | VacationEnable | `01` / `00` | oui (07/12 17:58) |
+| 0x55 | VacationStartTime (DTM) | 08/12/2026 18:01 | oui |
+| 0x56 | absent de ebusd | `01`, envoyé avec l'absence (« Eau chaude pendant absence : OFF » ?) | non |
+| 0x57 | VacationEndTime (DTM) | 09/12/2026 18:00 | oui |
+| 0x58 | VacationTempSet | 12,0 °C | oui (écran) |
 | 0x59 à 0x5B | absents de ebusd | `00`, `00`, `01` | non |
 | 0x5C | HeatCurve (÷100) | 160 = 1,60 | nom seul |
 | 0x5D | absent de ebusd | 38,0 °C | non |
@@ -238,6 +238,11 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 | 0x5F | DHWScheduleOptEnable | `00` | nom seul |
 | 0x60 | DHWOptEnable | `01` | nom seul |
 | 0x61 | MaintenanceTel (13 caractères) | `FF`… (vide) | nom seul |
+
+**Octet d'état des accusés de réception** : ce n'est pas un état. Il reprend l'octet qui se
+trouvait à cette position dans la trame précédente (reste du tampon d'émission du récepteur).
+Exemple : après l'accusé `25 00 58 EA 8F 00`, l'accusé suivant d'un registre d'un octet se
+termine par `EA`, celui d'un registre de deux octets par `8F`. Il faut l'ignorer.
 
 ebusd liste aussi des registres que la relecture n'a pas envoyés : 0x3B DisplayedRoomTemp,
 0x3C OutsideTemp, 0x6B à 0x75 (options, courbe de chauffe auto, alarme maintenance), 0x7A à
