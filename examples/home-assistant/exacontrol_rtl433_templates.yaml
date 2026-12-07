@@ -76,6 +76,24 @@
           {%- elif reg | int > 0 -%}
             {{ data[3:] if data[0] == 14 else data[2:-1] }}
           {%- else -%}[]{%- endif -%}
+        # Heating programme, kept in the attributes of sensor.exacontrol_programme_chauffage.
+        # Registers 0x05..0x0B (Monday..Sunday): 7 switch times in 10-minute steps.
+        # Registers 0x0C..0x12 (Monday..Sunday): 7 temperatures (u16 LE, 1/16 C).
+        # Only full frames (cmd 0E) carry the whole day; resync answers (cmd 29) do not.
+        prog_h: >-
+          {%- set old = state_attr('sensor.exacontrol_programme_chauffage', 'heures') or {} -%}
+          {%- if frame[8] == 14 and 5 <= reg | int <= 11 and value | length >= 7 -%}
+            {%- set ns = namespace(l=[]) -%}
+            {%- for b in value[:7] -%}{%- set ns.l = ns.l + [b * 10] -%}{%- endfor -%}
+            {{ dict((old.items() | list) + [((reg | int - 5) | string, ns.l)]) }}
+          {%- else -%}{{ old }}{%- endif -%}
+        prog_t: >-
+          {%- set old = state_attr('sensor.exacontrol_programme_chauffage', 'temperatures') or {} -%}
+          {%- if frame[8] == 14 and 12 <= reg | int <= 18 and value | length >= 14 -%}
+            {%- set ns = namespace(l=[]) -%}
+            {%- for j in range(7) -%}{%- set ns.l = ns.l + [(value[2 * j] + value[2 * j + 1] * 256) / 16] -%}{%- endfor -%}
+            {{ dict((old.items() | list) + [((reg | int - 12) | string, ns.l)]) }}
+          {%- else -%}{{ old }}{%- endif -%}
   sensor:
     - name: "Exacontrol température ambiante"
       unique_id: exacontrol_temperature_ambiante
@@ -147,6 +165,31 @@
       device_class: timestamp
       state: >-
         {%- if frame | length >= 10 and frame[7] == 9 and frame[8] == 41 -%}{{ now().isoformat() }}{%- else -%}{{ this.state }}{%- endif -%}
+    - name: "Exacontrol programme chauffage"
+      unique_id: exacontrol_programme_chauffage
+      icon: mdi:calendar-clock
+      state: >-
+        {%- set d = now().weekday() | string -%}
+        {%- if d in prog_h and d in prog_t -%}
+          {%- set h = prog_h[d] -%}
+          {%- set t = prog_t[d] -%}
+          {%- set m = now().hour * 60 + now().minute -%}
+          {%- set ns = namespace(i=7) -%}
+          {%- for x in h -%}{%- if ns.i == 7 and m < x -%}{%- set ns.i = loop.index0 -%}{%- endif -%}{%- endfor -%}
+          {%- set prev = prog_h.get(((now().weekday() + 6) % 7) | string, h) -%}
+          {%- set nxt = prog_h.get(((now().weekday() + 1) % 7) | string, h) -%}
+          {%- if ns.i == 0 -%}
+            {%- set a, b, temp = prev[6], h[0], t[0] -%}
+          {%- elif ns.i == 7 -%}
+            {%- set a, b, temp = h[6], nxt[0], t[0] -%}
+          {%- else -%}
+            {%- set a, b, temp = h[ns.i - 1], h[ns.i], t[ns.i] -%}
+          {%- endif -%}
+          {{ '%g' % temp }}° {{ '%d:%02d' % (a // 60, a % 60) }} → {{ '%d:%02d' % (b // 60, b % 60) }}
+        {%- else -%}En attente{%- endif -%}
+      attributes:
+        heures: "{{ prog_h }}"
+        temperatures: "{{ prog_t }}"
   binary_sensor:
     - name: "Exacontrol modification temporaire"
       unique_id: exacontrol_modif_temporaire
@@ -188,5 +231,7 @@
         {%- elif is_state('binary_sensor.exacontrol_modification_temporaire', 'on') and u not in ['unknown', 'unavailable'] -%}
           {{ c | float | round(1) }}° jusqu'à {{ as_timestamp(u) | timestamp_custom('%H:%M') }} (modif.)
         {%- else -%}
-          {{ c | float | round(1) }}° (programme)
+          {%- set p = states('sensor.exacontrol_programme_chauffage') -%}
+          {%- if p not in ['unknown', 'unavailable', 'En attente'] -%}{{ p }} (programme)
+          {%- else -%}{{ c | float | round(1) }}° (programme){%- endif -%}
         {%- endif -%}
