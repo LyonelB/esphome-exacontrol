@@ -238,6 +238,11 @@
         times: >-
           {%- set keep = (this.attributes.times | default([])) | select('gt', (now() - timedelta(hours=1)).isoformat()) | list -%}
           {{ keep + ([now().isoformat()] if (sb == 22 and src == 21) else []) }}
+    - name: "Exacontrol dernière trame"
+      unique_id: exacontrol_derniere_trame
+      device_class: timestamp
+      state: >-
+        {%- if frame | length >= 10 -%}{{ now().isoformat() }}{%- else -%}{{ this.state }}{%- endif -%}
     - name: "Exacontrol dernière réponse récepteur"
       unique_id: exacontrol_derniere_reponse_recepteur
       device_class: timestamp
@@ -303,6 +308,8 @@
         heures: "{{ prog_h }}"
         temperatures: "{{ prog_t }}"
         recu: "{{ prog_r }}"
+        temperature: "{{ prog_slot[0] if prog_slot | length == 3 else none }}"
+        fin: "{{ '%02d:%02d' % (prog_slot[2] // 60, prog_slot[2] % 60) if prog_slot | length == 3 else none }}"
         depuis: >-
           {%- set x = prog_r.get('h' ~ now().weekday()) -%}
           {%- set d = as_datetime(x, None) if x else None -%}
@@ -347,22 +354,25 @@
         derniere_reponse: "{{ states('sensor.exacontrol_derniere_reponse_recepteur') }}"
         derniere_resynchronisation: "{{ states('sensor.exacontrol_derniere_resynchronisation') }}"
 
-# What the Exacontrol shows: setpoint, and the end time of a temporary override.
-# (The program time slots are not decoded yet.)
+# Bottom line of the Exacontrol screen: "MODIF TEMPOR. 22°C → 18:50" or
+# "PROG CHAUFFAGE 19°C → 22:30", built only from received values.
 - sensor:
     - name: "Exacontrol affichage consigne"
       unique_id: exacontrol_affichage_consigne
+      icon: >-
+        {{ 'mdi:timer-edit-outline' if is_state('binary_sensor.exacontrol_modification_temporaire', 'on') else 'mdi:calendar-clock' }}
       state: >-
         {%- set c = states('sensor.exacontrol_consigne') -%}
         {%- set u = states('sensor.exacontrol_consigne_jusqu_a') -%}
-        {%- if c in ['unknown', 'unavailable'] -%}inconnue
-        {%- elif is_state('binary_sensor.exacontrol_modification_temporaire', 'on') and u not in ['unknown', 'unavailable'] -%}
-          {{ c | float | round(1) }}° jusqu'à {{ as_timestamp(u) | timestamp_custom('%H:%M') }} (modif.)
-        {%- else -%}
-          {%- set p = states('sensor.exacontrol_programme_chauffage') -%}
-          {%- if p not in ['unknown', 'unavailable', 'En attente'] -%}{{ p }} (programme)
-          {%- else -%}{{ c | float | round(1) }}° (programme){%- endif -%}
-        {%- endif -%}
+        {%- set pt = state_attr('sensor.exacontrol_programme_chauffage', 'temperature') -%}
+        {%- set pf = state_attr('sensor.exacontrol_programme_chauffage', 'fin') -%}
+        {%- if is_state('binary_sensor.exacontrol_modification_temporaire', 'on') and c | is_number -%}
+          MODIF TEMPOR. {{ '%g' % (c | float) }}°C{{ (' → ' ~ (as_timestamp(u) | timestamp_custom('%H:%M'))) if u not in ['unknown', 'unavailable'] else '' }}
+        {%- elif pt is number -%}
+          PROG CHAUFFAGE {{ '%g' % pt }}°C → {{ pf }}
+        {%- elif c | is_number -%}
+          PROG CHAUFFAGE {{ '%g' % (c | float) }}°C
+        {%- else -%}inconnue{%- endif -%}
       attributes:
         depuis: >-
           {%- set l = ['sensor.exacontrol_consigne', 'sensor.exacontrol_consigne_jusqu_a', 'binary_sensor.exacontrol_modification_temporaire']
