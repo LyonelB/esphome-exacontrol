@@ -207,17 +207,17 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 
 | Reg. | Nom ebusd (E7 C) | Observé | Confirmé |
 |---|---|---|---|
-| 0x02 | HeatingScheduleEnable | `01` | nom seul |
+| 0x02 | HeatingScheduleEnable (Chauffage > Programme) | `01` | nom seul |
 | 0x03 | HeatingEnable (chauffage ON) | `00` OFF / `01` ON | oui (07/12 17:56) |
 | 0x04 | ? | `00` | non |
 | 0x05 à 0x0B | Monday..SundayHeatingTime (TTM ×7) | `2F 87 87…` = 7h50, 22h30 | oui (écran) |
 | 0x0C à 0x12 | Monday..SundayHeatingTemp (temp ×7) | 17, 19, 17… °C | oui (écran) |
-| 0x13 à 0x21 | absent de ebusd | 2ᵉ programme + marche/arrêt | non |
-| 0x22 | HeatingTempSet (consigne manuelle) | 19,0 °C | nom seul |
+| 0x13 à 0x21 | absent de ebusd | programme **rafraîchissement** (horaires 0x14 à 0x1A, marche/arrêt 0x1B à 0x21) | oui : identique au réglage usine de la notice |
+| 0x22 | HeatingTempSet : température constante quand le programme chauffage est OFF (notice §7.7) | 19,0 °C | nom seul |
 | 0x23 | HeatingOverrideEnable | `01`/`00` | oui |
 | 0x24 | HeatingOverrideTemp | 20,0 °C | oui |
 | 0x25 | HeatingOverrideEndTime (DTM) | 07/12 14:00 | oui |
-| 0x26 à 0x29 | absents de ebusd | `00`, `00`, 24,0 °C, `00000000` | non |
+| 0x26 à 0x29 | absents de ebusd | `00`, `00`, 24,0 °C, `00000000` | 0x28 = consigne rafraîchissement (24 °C, valeur conseillée par la notice) ; 0x26, 0x27, 0x29 = sans doute modif. tempor. rafraîchissement |
 | 0x2A | KeyboardLockEnable | `00` | nom seul |
 | 0x2B | Contrast | `03`, puis `00` | oui (menu Écran, 07/12 18:07) |
 | 0x2C | Brightness | `03`, puis `04` | oui (menu Écran, 07/12 18:07) |
@@ -247,11 +247,24 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 | 0x58 | VacationTempSet | 12,0 °C | oui (écran) |
 | 0x59 à 0x5B | absents de ebusd | `00`, `00`, `01` | non |
 | 0x5C | HeatCurve (÷100) | 160 = 1,60 | nom seul |
-| 0x5D | absent de ebusd | 38,0 °C | non |
+| 0x5D | absent de ebusd | 38,0 °C | minimum de la consigne eau chaude (notice : 38 à 60 °C) |
 | 0x5E | DHWTempMaxAllowed | 60,0 °C | nom seul |
 | 0x5F | DHWScheduleOptEnable | `00` | nom seul |
 | 0x60 | DHWOptEnable | `01` | nom seul |
 | 0x61 | MaintenanceTel (13 caractères) | `FF`… (vide) | nom seul |
+
+**Notice d'emploi ExaControl E7R B (0020094545_03, 06/2011)**, points utiles :
+- programme : 7 plages maximum par jour à partir de 00:00 ; les 7 horaires sont les fins de
+  plage, les 7 températures celles des plages ; les horaires inutilisés répètent le dernier ;
+- chauffage ON + programme OFF = température constante (0x22) ; chauffage OFF = pas de chauffage ;
+- hors-gel : chauffage si la pièce passe sous 5 °C ou l'extérieur sous 3 °C ;
+- absence : 12 °C proposés si le chauffage est actif, 5 °C sinon ; eau chaude coupée ;
+- « Si les piles ne sont pas remplacées à temps, le générateur fonctionne sans prendre en compte
+  le thermostat d'ambiance » : un mode secours existe, à caractériser (délai, réglages utilisés) ;
+- l'écran affiche des messages venant de la chaudière (pression, réinitialisation, téléphone de
+  maintenance) : ils doivent transiter par radio, pas encore identifiés (piste : l'octet inconnu
+  de la réponse horaire) ;
+- « À propos » (zone, type, version) n'est pas transmis par radio.
 
 **Thermostat testé** : ExaControl E7R, version 2.3, zone 1 (menu « À propos »). Le
 réglage de l'heure dans le menu Paramètres produit l'échange `B5 16 00` (écriture de la date).

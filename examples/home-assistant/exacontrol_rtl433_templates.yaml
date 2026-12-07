@@ -132,7 +132,8 @@
           {%- if ns.i == 0 -%}
             {%- set a, b, temp = prev[6], h[0], t[0] -%}
           {%- elif ns.i == 7 -%}
-            {%- set a, b, temp = h[6], nxt[0], t[0] -%}
+            {#- After the last switch time: temperature of the last slot (unused times repeat it). -#}
+            {%- set a, b, temp = h[6], nxt[0], t[[h.index(h[6]) + 1, 6] | min] -%}
           {%- else -%}
             {%- set a, b, temp = h[ns.i - 1], h[ns.i], t[ns.i] -%}
           {%- endif -%}
