@@ -95,9 +95,12 @@
       state: >-
         {%- if reg | int == 37 and value | length >= 4 -%}
           {%- set m = value[0] + value[1] * 256 + value[2] * 65536 + value[3] * 16777216 -%}
-          {%- if m > 9000000 -%}
-            {{ (as_datetime('2009-01-01T00:00:00') + timedelta(minutes=m)).strftime('%Y-%m-%dT%H:%M:00') ~ now().strftime('%z') }}
-          {%- else -%}{{ this.state }}{%- endif -%}
+          {#- L'horloge du thermostat peut être restée en 2009 après un
+              redémarrage : on ne garde que l'heure, rapportée à aujourd'hui
+              (ou demain si elle est déjà passée de plus de 2 h). -#}
+          {%- set t = now().replace(hour=(m % 1440) // 60, minute=m % 60, second=0, microsecond=0) -%}
+          {%- if t < now() - timedelta(hours=2) -%}{%- set t = t + timedelta(days=1) -%}{%- endif -%}
+          {{ t.isoformat() }}
         {%- else -%}{{ this.state }}{%- endif -%}
     - name: "Exacontrol température extérieure"
       unique_id: exacontrol_temperature_exterieure

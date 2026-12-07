@@ -165,3 +165,31 @@ chaudière :
 rtl_433 -f 868.28M -s 1024k -g 20 -R 0 -X "n=exa,m=FSK_PCM,s=26,l=26,r=1000" | tee capture.txt
 python3 tools/exacontrol_decode.py capture.txt
 ```
+
+## Carte des registres (resynchronisation complète, 2026-12-07)
+
+Après une manipulation du thermostat, le récepteur a renvoyé d'un coup tous ses
+registres de 0x0002 à 0x0061 (trames 15 -> 30, cmd 0E). Interprétation provisoire :
+
+| Registre | Valeur observée | Hypothèse |
+|---|---|---|
+| 0x0005 à 0x000B | `2F 87 87 87 87 87 87` ... `30 84 84 ...` | Programme chauffage, 1 registre par jour : heures de bascule en pas de 10 min (0x2F = 7:50, 0x30 = 8:00, 0x84 = 22:00, 0x87 = 22:30), complété par répétition |
+| 0x000C à 0x0012 | `10 01 30 01 10 01 ...` | Températures associées aux plages (u16 LE /16 : 0x0110 = 17,0 °C, 0x0130 = 19,0 °C) |
+| 0x0014 à 0x001A | `27 33 6C 84 ...` (5 jours), `33 84 ...` (2 jours) | Second programme horaire : 6:30, 8:30, 18:00, 22:00 en semaine, 8:30 à 22:00 le week-end |
+| 0x001B à 0x0021 | `00 01 00 01 00 00 00` | Marche/arrêt associés aux plages du second programme |
+| 0x0022 | `30 01` | 19,0 °C (consigne confort ?) |
+| 0x0023 à 0x0025 | | Modification temporaire (voir plus haut) |
+| 0x0028 | `80 01` | 24,0 °C |
+| 0x0030 | 14 octets ASCII | Texte libre affiché sur l'écran d'accueil (nom du logement) |
+| 0x0032 | `E0 01` | 30,0 °C |
+| 0x0040 | `10 03` | 49,0 °C = consigne eau chaude (confirmée par l'écran de la chaudière) |
+| 0x0043 à 0x0049 | `24 84 ...` | Programme 6:00 à 22:00 tous les jours (eau chaude ?) |
+| 0x004A à 0x0050 | `00 01 00 ...` | Marche/arrêt associés |
+| 0x0055, 0x0057 | u32 minutes depuis 2009 | Deux dates en mars 2020 (dernières vacances ?) |
+| 0x0058, 0x005C à 0x005E | `C0 00`, `A0 00`, `60 02`, `C0 03` | 12, 10, 38, 60 °C (bornes ou réglages chaudière) |
+
+### Horloge du thermostat
+
+Après un redémarrage, le thermostat affiche la bonne date et la bonne heure mais
+l'année 2009. Il code donc la fin de modification temporaire (0x0025) avec une
+date en 2009. Seule l'heure du jour (minutes modulo 1440) est fiable.
