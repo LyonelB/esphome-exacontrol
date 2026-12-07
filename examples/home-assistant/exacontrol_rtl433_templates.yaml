@@ -76,6 +76,15 @@
           {%- elif reg | int > 0 -%}
             {{ data[3:] if data[0] == 14 else data[2:-1] }}
           {%- else -%}[]{%- endif -%}
+        # What this frame carries, to timestamp each value ("depuis" attributes).
+        recu: >-
+          {%- set r = reg | int -%}
+          {%- set l = value | length -%}
+          {{ (['ambiante'] if r == 58 and l >= 2 else [])
+             + (['consigne'] if r == 36 and l >= 2 else [])
+             + (['fin'] if r == 37 and l >= 4 else [])
+             + (['modif'] if r == 35 and l >= 1 else [])
+             + (['heure'] if sb == 22 and src == 21 and data | length >= 9 else []) }}
         # Heating programme, kept in the attributes of sensor.exacontrol_programme_chauffage.
         # Registers 0x05..0x0B (Monday..Sunday): 7 switch times in 10-minute steps.
         # Registers 0x0C..0x12 (Monday..Sunday): 7 temperatures (u16 LE, 1/16 C).
@@ -99,9 +108,9 @@
           {%- set old = state_attr('sensor.exacontrol_programme_chauffage', 'recu') or {} -%}
           {%- set r = reg | int -%}
           {%- if frame[8] == 14 and 5 <= r <= 11 and value | length >= 7 -%}
-            {{ dict((old.items() | list) + [('h' ~ (r - 5), now().strftime('%d/%m %H:%M'))]) }}
+            {{ dict((old.items() | list) + [('h' ~ (r - 5), now().isoformat())]) }}
           {%- elif frame[8] == 14 and 12 <= r <= 18 and value | length >= 14 -%}
-            {{ dict((old.items() | list) + [('t' ~ (r - 12), now().strftime('%d/%m %H:%M'))]) }}
+            {{ dict((old.items() | list) + [('t' ~ (r - 12), now().isoformat())]) }}
           {%- else -%}{{ old }}{%- endif -%}
         # Current programme slot for today: [temperature, start minute, end minute], or [].
         prog_slot: >-
@@ -134,6 +143,15 @@
           {%- set v = value[0] + value[1] * 256 -%}
           {{ (((v - 65536) if v > 32767 else v) / 16) | round(2) }}
         {%- else -%}{{ this.state }}{%- endif -%}
+      attributes:
+        recu_le: >-
+          {{ now().isoformat() if 'ambiante' in recu else this.attributes.get('recu_le') }}
+        depuis: >-
+          {%- set x = now().isoformat() if 'ambiante' in recu else this.attributes.get('recu_le') -%}
+          {%- set d = as_datetime(x, None) if x else None -%}
+          {%- if d is none -%}jamais reçu
+          {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
+          {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
     - name: "Exacontrol consigne"
       unique_id: exacontrol_consigne
       unit_of_measurement: "°C"
@@ -142,6 +160,15 @@
         {%- if reg | int == 36 and value | length >= 2 -%}
           {{ ((value[0] + value[1] * 256) / 16) | round(1) }}
         {%- else -%}{{ this.state }}{%- endif -%}
+      attributes:
+        recu_le: >-
+          {{ now().isoformat() if 'consigne' in recu else this.attributes.get('recu_le') }}
+        depuis: >-
+          {%- set x = now().isoformat() if 'consigne' in recu else this.attributes.get('recu_le') -%}
+          {%- set d = as_datetime(x, None) if x else None -%}
+          {%- if d is none -%}jamais reçu
+          {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
+          {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
     - name: "Exacontrol consigne jusqu'à"
       unique_id: exacontrol_consigne_jusqua
       device_class: timestamp
@@ -155,6 +182,15 @@
           {%- if t < now() - timedelta(hours=2) -%}{%- set t = t + timedelta(days=1) -%}{%- endif -%}
           {{ t.isoformat() }}
         {%- else -%}{{ this.state }}{%- endif -%}
+      attributes:
+        recu_le: >-
+          {{ now().isoformat() if 'fin' in recu else this.attributes.get('recu_le') }}
+        depuis: >-
+          {%- set x = now().isoformat() if 'fin' in recu else this.attributes.get('recu_le') -%}
+          {%- set d = as_datetime(x, None) if x else None -%}
+          {%- if d is none -%}jamais reçu
+          {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
+          {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
     - name: "Exacontrol température extérieure"
       unique_id: exacontrol_temperature_exterieure
       unit_of_measurement: "°C"
@@ -164,6 +200,15 @@
         {%- if sb == 22 and src == 21 and data | length >= 9 -%}
           {{ (data[8] - 256) if data[8] > 127 else data[8] }}
         {%- else -%}{{ this.state }}{%- endif -%}
+      attributes:
+        recu_le: >-
+          {{ now().isoformat() if 'heure' in recu else this.attributes.get('recu_le') }}
+        depuis: >-
+          {%- set x = now().isoformat() if 'heure' in recu else this.attributes.get('recu_le') -%}
+          {%- set d = as_datetime(x, None) if x else None -%}
+          {%- if d is none -%}jamais reçu
+          {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
+          {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
     - name: "Exacontrol heure chaudière"
       unique_id: exacontrol_heure_chaudiere
       state: >-
@@ -172,6 +217,15 @@
         {%- else -%}{{ this.state }}{%- endif -%}
     # Link quality: the receiver answers every thermostat request. Normally 6 date/time
     # answers per hour; more means the thermostat repeats because it misses the answers.
+      attributes:
+        recu_le: >-
+          {{ now().isoformat() if 'heure' in recu else this.attributes.get('recu_le') }}
+        depuis: >-
+          {%- set x = now().isoformat() if 'heure' in recu else this.attributes.get('recu_le') -%}
+          {%- set d = as_datetime(x, None) if x else None -%}
+          {%- if d is none -%}jamais reçu
+          {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
+          {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
     - name: "Exacontrol réponses heure par heure"
       unique_id: exacontrol_reponses_heure
       unit_of_measurement: "/h"
@@ -206,49 +260,55 @@
       attributes:
         Lundi: >-
           {%- set k = '0' -%}
-          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h0', '?') }})
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ (as_datetime(prog_r.get('h0', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('h0') else '?') }})
           {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
-          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t0', '?') }})
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ (as_datetime(prog_r.get('t0', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('t0') else '?') }})
           {%- else -%}températures non reçues{%- endif -%}
         Mardi: >-
           {%- set k = '1' -%}
-          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h1', '?') }})
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ (as_datetime(prog_r.get('h1', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('h1') else '?') }})
           {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
-          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t1', '?') }})
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ (as_datetime(prog_r.get('t1', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('t1') else '?') }})
           {%- else -%}températures non reçues{%- endif -%}
         Mercredi: >-
           {%- set k = '2' -%}
-          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h2', '?') }})
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ (as_datetime(prog_r.get('h2', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('h2') else '?') }})
           {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
-          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t2', '?') }})
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ (as_datetime(prog_r.get('t2', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('t2') else '?') }})
           {%- else -%}températures non reçues{%- endif -%}
         Jeudi: >-
           {%- set k = '3' -%}
-          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h3', '?') }})
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ (as_datetime(prog_r.get('h3', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('h3') else '?') }})
           {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
-          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t3', '?') }})
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ (as_datetime(prog_r.get('t3', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('t3') else '?') }})
           {%- else -%}températures non reçues{%- endif -%}
         Vendredi: >-
           {%- set k = '4' -%}
-          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h4', '?') }})
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ (as_datetime(prog_r.get('h4', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('h4') else '?') }})
           {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
-          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t4', '?') }})
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ (as_datetime(prog_r.get('t4', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('t4') else '?') }})
           {%- else -%}températures non reçues{%- endif -%}
         Samedi: >-
           {%- set k = '5' -%}
-          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h5', '?') }})
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ (as_datetime(prog_r.get('h5', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('h5') else '?') }})
           {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
-          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t5', '?') }})
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ (as_datetime(prog_r.get('t5', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('t5') else '?') }})
           {%- else -%}températures non reçues{%- endif -%}
         Dimanche: >-
           {%- set k = '6' -%}
-          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ prog_r.get('h6', '?') }})
+          {%- if k in prog_h -%}heures {% for x in prog_h[k] %}{{ '%dh%02d' % (x // 60, x % 60) }} {% endfor %}(reçues {{ (as_datetime(prog_r.get('h6', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('h6') else '?') }})
           {%- else -%}heures non reçues{%- endif -%}{{ ' | ' }}
-          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ prog_r.get('t6', '?') }})
+          {%- if k in prog_t -%}températures {% for x in prog_t[k] %}{{ '%g' % x }}° {% endfor %}(reçues {{ (as_datetime(prog_r.get('t6', ''), None).strftime('%d/%m %Hh%M') if prog_r.get('t6') else '?') }})
           {%- else -%}températures non reçues{%- endif -%}
         heures: "{{ prog_h }}"
         temperatures: "{{ prog_t }}"
         recu: "{{ prog_r }}"
+        depuis: >-
+          {%- set x = prog_r.get('h' ~ now().weekday()) -%}
+          {%- set d = as_datetime(x, None) if x else None -%}
+          {%- if d is none -%}reçu à une date inconnue
+          {%- elif d.date() == now().date() -%}reçu à {{ d.strftime('%Hh%M') }}
+          {%- else -%}reçu le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
   binary_sensor:
     - name: "Exacontrol modification temporaire"
       unique_id: exacontrol_modif_temporaire
@@ -256,6 +316,15 @@
         {%- if reg | int == 35 and value | length >= 1 -%}
           {{ value[0] != 0 }}
         {%- else -%}{{ this.state == 'on' }}{%- endif -%}
+      attributes:
+        recu_le: >-
+          {{ now().isoformat() if 'modif' in recu else this.attributes.get('recu_le') }}
+        depuis: >-
+          {%- set x = now().isoformat() if 'modif' in recu else this.attributes.get('recu_le') -%}
+          {%- set d = as_datetime(x, None) if x else None -%}
+          {%- if d is none -%}jamais reçu
+          {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
+          {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
 
 # Link quality between the thermostat and the boiler receiver.
 - sensor:
@@ -294,3 +363,11 @@
           {%- if p not in ['unknown', 'unavailable', 'En attente'] -%}{{ p }} (programme)
           {%- else -%}{{ c | float | round(1) }}° (programme){%- endif -%}
         {%- endif -%}
+      attributes:
+        depuis: >-
+          {%- set l = ['sensor.exacontrol_consigne', 'sensor.exacontrol_consigne_jusqu_a', 'binary_sensor.exacontrol_modification_temporaire']
+                | map('state_attr', 'recu_le') | select('string') | list | sort -%}
+          {%- set d = as_datetime(l[-1], None) if l else None -%}
+          {%- if d is none -%}jamais reçu
+          {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
+          {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
