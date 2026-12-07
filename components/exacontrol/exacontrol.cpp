@@ -88,15 +88,15 @@ void ExacontrolComponent::handle_frame_(const Frame &f, float rssi) {
     this->rssi_sensor_->publish_state(rssi);
 #endif
 
-  if (is_register_write(f) && f.src == this->thermostat_addr_) {
+  if (is_register_write(f, this->receiver_addr_) && f.src == this->thermostat_addr_) {
     // Value written by the real thermostat.
     this->handle_register_value_(write_register(f), f.data.data() + 3, f.data.size() - 3);
     return;
   }
 
-  if (is_register_ack(f) && f.src == this->receiver_addr_) {
+  if (is_register_ack(f, this->receiver_addr_)) {
     const uint16_t reg = ack_register(f);
-    // The last byte is a status byte; the value sits in between.
+    // The last byte is left over from the receiver's buffer; the value sits in between.
     if (f.data.size() > 3)
       this->handle_register_value_(reg, f.data.data() + 2, f.data.size() - 3);
     if (!this->queue_.empty() && this->queue_.front().expect_ack && this->queue_.front().reg == reg &&

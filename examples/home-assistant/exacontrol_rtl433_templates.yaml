@@ -62,19 +62,19 @@
         sb: "{{ frame[7] if frame | length >= 10 else 0 }}"
         data: "{{ frame[10:] if frame | length >= 10 else [] }}"
         # Register and value, for a thermostat write (data starts with 0E), a receiver
-        # ack (cmd 0E), or a receiver resync answer (cmd 29, value big-endian).
+        # ack (cmd 0E, told apart by the source: an ack of register 0x0E also starts with 0E), or a receiver resync answer (cmd 29, value big-endian).
         reg: >-
           {%- if sb == 9 and frame[8] == 41 and data | length >= 3 -%}
             {{ data[0] + data[1] * 256 }}
           {%- elif sb == 9 and frame[8] == 14 and data | length >= 3 -%}
-            {{ (data[1] + data[2] * 256) if data[0] == 14 else (data[0] + data[1] * 256) }}
+            {{ (data[1] + data[2] * 256) if (data[0] == 14 and src != 21) else (data[0] + data[1] * 256) }}
           {%- else -%}0{%- endif -%}
         value: >-
           {%- if reg | int > 0 and frame[8] == 41 -%}
             {%- set k = {2: 1, 3: 1, 35: 1, 36: 2, 37: 4, 42: 1, 43: 1, 44: 1, 45: 1, 49: 1, 64: 2, 65: 1, 84: 1, 85: 4, 87: 4, 88: 2}.get(reg | int, 0) -%}
             {{ (data[2:2 + k] | reverse | list) if k > 0 and data | length >= 2 + k else [] }}
           {%- elif reg | int > 0 -%}
-            {{ data[3:] if data[0] == 14 else data[2:-1] }}
+            {{ data[3:] if (data[0] == 14 and src != 21) else data[2:-1] }}
           {%- else -%}[]{%- endif -%}
         # What this frame carries, to timestamp each value ("depuis" attributes).
         recu: >-

@@ -90,7 +90,7 @@ def describe(p):
     src, dst, pb, sb, cmd, data = p[4], p[5], p[6], p[7], p[8], p[10:]
     head = f"[{net}] {src:02X}->{dst:02X}"
     if pb == 0xB5 and sb == 0x09 and cmd == 0x0E and len(data) >= 3:
-        if data[0] == 0x0E:
+        if data[0] == 0x0E and src != 0x15:  # an ack of register 0x000E also starts with 0E
             reg = data[1] | (data[2] << 8)
             name = REGISTERS.get(reg, "register")
             return f"{head} write {name} (0x{reg:04X}) = {value_text(reg, data[3:])}"

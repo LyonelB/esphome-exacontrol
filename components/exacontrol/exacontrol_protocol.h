@@ -156,16 +156,22 @@ inline uint32_t read_u32_le(const uint8_t *p) {
 
 // ---------------------------------------------------------------- semantics
 
-// Register write sent by the thermostat: data = [CMD_WRITE][reg lo][reg hi][value...]
-inline bool is_register_write(const Frame &f) {
-  return f.pb == PB_VAILLANT && f.sb == SB_REGISTER && f.cmd == CMD_WRITE && f.data.size() >= 3 &&
-         f.data[0] == CMD_WRITE;
+static const uint8_t DEFAULT_RECEIVER_ADDR = 0x15;
+
+// Register write (thermostat -> receiver) and its acknowledge (receiver -> thermostat) share
+// command 0x0E. Only the direction tells them apart: an ack of register 0x000E also starts
+// with 0x0E. Write: data = [CMD_WRITE][reg lo][reg hi][value...]
+inline bool is_register_cmd(const Frame &f) {
+  return f.pb == PB_VAILLANT && f.sb == SB_REGISTER && f.cmd == CMD_WRITE && f.data.size() >= 3;
+}
+inline bool is_register_write(const Frame &f, uint8_t receiver = DEFAULT_RECEIVER_ADDR) {
+  return is_register_cmd(f) && f.src != receiver && f.data[0] == CMD_WRITE;
 }
 
-// Acknowledge sent back by the receiver: data = [reg lo][reg hi][value...][status]
-inline bool is_register_ack(const Frame &f) {
-  return f.pb == PB_VAILLANT && f.sb == SB_REGISTER && f.cmd == CMD_WRITE && f.data.size() >= 3 &&
-         f.data[0] != CMD_WRITE;
+// Acknowledge sent back by the receiver: data = [reg lo][reg hi][value...][last byte]. The
+// last byte is not a status: it is left over from the receiver's previous frame.
+inline bool is_register_ack(const Frame &f, uint8_t receiver = DEFAULT_RECEIVER_ADDR) {
+  return is_register_cmd(f) && f.src == receiver;
 }
 
 inline uint16_t write_register(const Frame &f) { return uint16_t(f.data[1]) | (uint16_t(f.data[2]) << 8); }
