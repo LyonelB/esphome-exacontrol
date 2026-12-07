@@ -1,0 +1,133 @@
+# Exacontrol decoded in Home Assistant from rtl_433 (no ESP32 needed).
+#
+# Prerequisite: the rtl_433 app with the "exa" flex decoder, and the MQTT sensor
+# sensor.exacontrol_trame_brute (see docs). Paste under `template:` in configuration.yaml.
+#
+# Each raw frame is: preamble, sync word D391D391, then PN9 whitened bytes and CRC16.
+# The template finds the sync word, removes the whitening, checks the CRC and the
+# network id, then exposes the values.
+
+- trigger:
+    - trigger: state
+      entity_id: sensor.exacontrol_trame_brute
+  action:
+    - variables:
+        # Your network id (4 bytes), as printed by tools/exacontrol_decode.py
+        network: [0xA1, 0xB2, 0xC3, 0xD4]
+        frame: >-
+          {%- set raw = trigger.to_state.state | default('') -%}
+          {%- set out = namespace(d=[]) -%}
+          {%- if '|{' in raw and '}' in raw -%}
+            {%- set n = raw.split('|{')[1].split('}')[0] | int(0) -%}
+            {%- set hexs = raw.split('}')[1] -%}
+            {%- set hx = {'0':'0000','1':'0001','2':'0010','3':'0011','4':'0100','5':'0101','6':'0110','7':'0111','8':'1000','9':'1001','a':'1010','b':'1011','c':'1100','d':'1101','e':'1110','f':'1111'} -%}
+            {%- set b = namespace(s='') -%}
+            {%- for c in hexs -%}{%- set b.s = b.s ~ hx.get(c, '') -%}{%- endfor -%}
+            {%- set bits = b.s[:n] -%}
+            {%- set p = bits.find('11010011100100011101001110010001') -%}
+            {%- if p >= 0 -%}
+              {%- set pn9 = [255,225,29,154,237,133,51,36,234,122,210,57,112,151,87,10,84,125,45,216,109,13,186,143,103,89,199,162,191,52,202,24] -%}
+              {%- set body = bits[p + 32:] -%}
+              {%- set count = [((body | length) // 8), 32] | min -%}
+              {%- set d = namespace(l=[]) -%}
+              {%- for i in range(count) -%}
+                {%- set d.l = d.l + [ (body[i * 8:i * 8 + 8] | int(0, 2)) | bitwise_xor(pn9[i]) ] -%}
+              {%- endfor -%}
+              {%- set L = d.l[0] if d.l else 0 -%}
+              {%- if L >= 10 and (d.l | length) >= L + 3 -%}
+                {%- set c = namespace(v=65535) -%}
+                {%- for byte in d.l[:L + 1] -%}
+                  {%- set x = namespace(b=byte) -%}
+                  {%- for k in range(8) -%}
+                    {%- set top = ((c.v // 32768) % 2) | bitwise_xor((x.b // 128) % 2) -%}
+                    {%- set c.v = ((c.v * 2) % 65536) -%}
+                    {%- if top == 1 -%}{%- set c.v = c.v | bitwise_xor(32773) -%}{%- endif -%}
+                    {%- set x.b = (x.b * 2) % 256 -%}
+                  {%- endfor -%}
+                {%- endfor -%}
+                {%- if c.v == d.l[L + 1] * 256 + d.l[L + 2] and d.l[1:5] == network -%}
+                  {%- set out.d = d.l[1:L + 1] -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endif -%}
+          {{ out.d }}
+        # Payload after the length byte: [net x4][src][dst][B5][SB][cmd][NN][data...]
+        src: "{{ frame[4] if frame | length >= 10 else 0 }}"
+        sb: "{{ frame[7] if frame | length >= 10 else 0 }}"
+        data: "{{ frame[10:] if frame | length >= 10 else [] }}"
+        # Register and value, for a thermostat write (data starts with 0E) or a receiver ack.
+        reg: >-
+          {%- if sb == 9 and frame[8] == 14 and data | length >= 3 -%}
+            {{ (data[1] + data[2] * 256) if data[0] == 14 else (data[0] + data[1] * 256) }}
+          {%- else -%}0{%- endif -%}
+        value: >-
+          {%- if reg | int > 0 -%}
+            {{ data[3:] if data[0] == 14 else data[2:-1] }}
+          {%- else -%}[]{%- endif -%}
+  sensor:
+    - name: "Exacontrol température ambiante"
+      unique_id: exacontrol_temperature_ambiante
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      state: >-
+        {%- if reg | int == 58 and value | length >= 2 -%}
+          {%- set v = value[0] + value[1] * 256 -%}
+          {{ (((v - 65536) if v > 32767 else v) / 16) | round(2) }}
+        {%- else -%}{{ this.state }}{%- endif -%}
+    - name: "Exacontrol consigne"
+      unique_id: exacontrol_consigne
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state: >-
+        {%- if reg | int == 36 and value | length >= 2 -%}
+          {{ ((value[0] + value[1] * 256) / 16) | round(1) }}
+        {%- else -%}{{ this.state }}{%- endif -%}
+    - name: "Exacontrol consigne jusqu'à"
+      unique_id: exacontrol_consigne_jusqua
+      device_class: timestamp
+      state: >-
+        {%- if reg | int == 37 and value | length >= 4 -%}
+          {%- set m = value[0] + value[1] * 256 + value[2] * 65536 + value[3] * 16777216 -%}
+          {%- if m > 9000000 -%}
+            {{ (as_datetime('2009-01-01T00:00:00') + timedelta(minutes=m)).strftime('%Y-%m-%dT%H:%M:00') ~ now().strftime('%z') }}
+          {%- else -%}{{ this.state }}{%- endif -%}
+        {%- else -%}{{ this.state }}{%- endif -%}
+    - name: "Exacontrol température extérieure"
+      unique_id: exacontrol_temperature_exterieure
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      state: >-
+        {%- if sb == 22 and src == 21 and data | length >= 9 -%}
+          {{ (data[8] - 256) if data[8] > 127 else data[8] }}
+        {%- else -%}{{ this.state }}{%- endif -%}
+    - name: "Exacontrol heure chaudière"
+      unique_id: exacontrol_heure_chaudiere
+      state: >-
+        {%- if sb == 22 and src == 21 and data | length >= 8 -%}
+          {{ '%02x:%02x' | format(data[3], data[2]) }}
+        {%- else -%}{{ this.state }}{%- endif -%}
+  binary_sensor:
+    - name: "Exacontrol modification temporaire"
+      unique_id: exacontrol_modif_temporaire
+      state: >-
+        {%- if reg | int == 35 and value | length >= 1 -%}
+          {{ value[0] != 0 }}
+        {%- else -%}{{ this.state == 'on' }}{%- endif -%}
+
+# What the Exacontrol shows: setpoint, and the end time of a temporary override.
+# (The program time slots are not decoded yet.)
+- sensor:
+    - name: "Exacontrol affichage consigne"
+      unique_id: exacontrol_affichage_consigne
+      state: >-
+        {%- set c = states('sensor.exacontrol_consigne') -%}
+        {%- set u = states('sensor.exacontrol_consigne_jusqu_a') -%}
+        {%- if c in ['unknown', 'unavailable'] -%}inconnue
+        {%- elif is_state('binary_sensor.exacontrol_modification_temporaire', 'on') and u not in ['unknown', 'unavailable'] -%}
+          {{ c | float | round(1) }}° jusqu'à {{ as_timestamp(u) | timestamp_custom('%H:%M') }} (modif.)
+        {%- else -%}
+          {{ c | float | round(1) }}° (programme)
+        {%- endif -%}
