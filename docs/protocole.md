@@ -205,8 +205,8 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 | 0x25 | HeatingOverrideEndTime (DTM) | 07/12 14:00 | oui |
 | 0x26 à 0x29 | absents de ebusd | `00`, `00`, 24,0 °C, `00000000` | non |
 | 0x2A | KeyboardLockEnable | `00` | nom seul |
-| 0x2B | Contrast | `03` | nom seul |
-| 0x2C | Brightness | `03` | nom seul |
+| 0x2B | Contrast | `03`, puis `00` | oui (menu Écran, 07/12 18:07) |
+| 0x2C | Brightness | `03`, puis `04` | oui (menu Écran, 07/12 18:07) |
 | 0x2D | DateFormat | `01` → `00` au passage en `2026.12.07` | oui |
 | 0x2E | TimeDate (DTM) | 07/12/2026 13:21 au réglage de la date | oui |
 | 0x2F | Weekday | `00` = lundi | oui |
@@ -238,6 +238,9 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 | 0x5F | DHWScheduleOptEnable | `00` | nom seul |
 | 0x60 | DHWOptEnable | `01` | nom seul |
 | 0x61 | MaintenanceTel (13 caractères) | `FF`… (vide) | nom seul |
+
+**Thermostat testé** : ExaControl E7R, version 2.3, zone 1 (menu « À propos »). Le
+réglage de l'heure dans le menu Paramètres produit l'échange `B5 16 00` (écriture de la date).
 
 **Octet d'état des accusés de réception** : ce n'est pas un état. Il reprend l'octet qui se
 trouvait à cette position dans la trame précédente (reste du tampon d'émission du récepteur).
