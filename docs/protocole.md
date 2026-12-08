@@ -109,8 +109,14 @@ Les 8 octets suivants : `TT 00 00 00 XX 00 00 00`.
 - `XX` : **ne reflète pas l'état de la chaudière**. Sur 30 heures (07/12/2026), il reste fixe
   pendant des heures (`CF` de 14:10 à 17:51, chauffe ou pas) et change juste après chaque
   modification de réglage (modification temporaire, programme, eau chaude, absence, date).
-  *Hypothèse* : compteur ou somme de contrôle de la configuration du récepteur, qui permet au
-  thermostat de savoir qu'il doit relire.
+  Le 07-08/12, sans aucune manipulation, il passe de `89` à `69` à 22:30 (passage en éco,
+  17 °C) et revient à `89` à 07:50 (confort, 19 °C). La nuit précédente : `80` en éco, `A0` en
+  confort. L'écart vaut toujours 0x20 = 32, soit 2 °C en 1/16 °C, exactement l'écart entre les
+  deux consignes. *Hypothèse* : octet bas d'une valeur liée à la consigne en cours du récepteur,
+  plus un décalage qui change à chaque modification de réglage.
+- Pendant 27 heures sans manipulation, le thermostat n'a envoyé que la demande d'heure et la
+  température ambiante : aucune consigne aux changements de plage. C'est le récepteur qui
+  applique le programme.
 - Les octets à `00` pourraient porter les codes défaut de la chaudière (la notice indique que le
   thermostat affiche des messages de la chaudière) : à vérifier lors d'un défaut.
 
