@@ -280,6 +280,16 @@ trouvait à cette position dans la trame précédente (reste du tampon d'émissi
 Exemple : après l'accusé `25 00 58 EA 8F 00`, l'accusé suivant d'un registre d'un octet se
 termine par `EA`, celui d'un registre de deux octets par `8F`. Il faut l'ignorer.
 
+Autres éléments tirés d'ebusd-configuration :
+- `B5 16` est la diffusion Vaillant de la date et de l'heure : `00`, heure (s, min, h), date
+  (jour, mois, jour de semaine, année), ce qui correspond exactement aux 8 premiers octets de la
+  réponse du récepteur. ebusd définit aussi `B5 16` + `01` = température extérieure.
+- `B5 09 29` est la notification passive d'un registre (modèle « u » de `_templates.tsp`, avec
+  2 octets ignorés), ce qui explique le format particulier des relectures.
+- `15.e7f_2.tsp` (« Thermolink P ») reprend la même numérotation que l'E7 C et ajoute des
+  options au-delà de 0x61 : 0x6B à 0x6E (options, préchauffage, courbe de chauffe auto), 0x6F
+  et 0x70 (alarme maintenance), 0x72 (correction auto de l'heure), 0x73 et 0x74.
+
 ebusd liste aussi des registres que la relecture n'a pas envoyés : 0x3B DisplayedRoomTemp,
 0x3C OutsideTemp, 0x6B à 0x75 (options, courbe de chauffe auto, alarme maintenance), 0x7A à
 0x87 (programme de bouclage sanitaire).
