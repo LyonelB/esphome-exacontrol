@@ -26,6 +26,11 @@ Matériel de référence :
 
 ⚠️ **VCC sur 3V3, jamais sur 5V** : le CC1101 ne supporte pas 5 V.
 
+**Exemple : module vert « CC1101 868MHz Module » à 8 demi-trous** (sans sérigraphie des
+broches). D'après la fiche du vendeur, en partant de l'extrémité **opposée au quartz** :
+`VCC, GND, MOSI, SCK, MISO, GDO2, GDO0, CSN` (CSN est donc la pastille la plus proche du quartz).
+Côté opposé, 3 demi-trous : `GND, ANT, GND` (antenne ressort sur celui du milieu).
+
 ⚠️ **L'ordre des pastilles varie selon les fabricants de modules CC1101.** Lisez la
 sérigraphie de votre module (souvent `GND VCC GDO0 CSN SCK MOSI MISO GDO2`) et vérifiez
 chaque fil avant la première mise sous tension.
