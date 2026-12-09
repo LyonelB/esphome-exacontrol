@@ -216,6 +216,22 @@
           {%- if d is none -%}jamais reçu
           {%- elif d.date() == now().date() -%}depuis {{ d.strftime('%Hh%M') }}
           {%- else -%}depuis le {{ d.strftime('%d/%m %Hh%M') }}{%- endif -%}
+    # Unknown byte of the receiver's date/time answer (5th extra byte). It changes when the
+    # receiver switches programme slot (and after each settings change): kept with the time of
+    # its last change, to confirm slot switches.
+    - name: "Exacontrol octet plage"
+      unique_id: exacontrol_octet_plage
+      icon: mdi:swap-vertical
+      state: >-
+        {%- if sb == 22 and src == 21 and data | length >= 13 -%}{{ '%02X' % data[12] }}
+        {%- else -%}{{ this.state }}{%- endif -%}
+      attributes:
+        change: >-
+          {%- if sb == 22 and src == 21 and data | length >= 13 and ('%02X' % data[12]) != this.state
+                and this.state not in ['unknown', 'unavailable', none] -%}{{ now().isoformat() }}
+          {%- else -%}{{ this.attributes.get('change') }}{%- endif -%}
+        suivi_depuis: >-
+          {{ this.attributes.get('suivi_depuis') or (now().isoformat() if sb == 22 and src == 21 and data | length >= 13 else none) }}
     - name: "Exacontrol date chaudière"
       unique_id: exacontrol_date_chaudiere
       icon: mdi:calendar
@@ -370,6 +386,7 @@
         recu: "{{ prog_r }}"
         temperature: "{{ prog_slot[0] if prog_slot | length == 3 else none }}"
         fin: "{{ '%02d:%02d' % (prog_slot[2] // 60, prog_slot[2] % 60) if prog_slot | length == 3 else none }}"
+        debut: "{{ prog_slot[1] if prog_slot | length == 3 else none }}"
         depuis: >-
           {%- set x = prog_r.get('h' ~ now().weekday()) -%}
           {%- set d = as_datetime(x, None) if x else None -%}
@@ -429,7 +446,22 @@
         {%- if is_state('binary_sensor.exacontrol_modification_temporaire', 'on') and c | is_number -%}
           MODIF TEMPOR. {{ '%g' % (c | float) }}°C{{ (' → ' ~ (as_timestamp(u) | timestamp_custom('%H:%M'))) if u not in ['unknown', 'unavailable'] else '' }}
         {%- elif pt is number -%}
-          PROG CHAUFFAGE {{ '%g' % pt }}°C → {{ pf }}
+          {#- Dot: has the receiver confirmed the current slot? Green = its date/time answer
+              changed after the slot started; orange = not yet (less than 15 min); red = still
+              nothing after 15 min; white = tracking started after the slot began. -#}
+          {%- set d = state_attr('sensor.exacontrol_programme_chauffage', 'debut') -%}
+          {%- set ch = as_datetime(state_attr('sensor.exacontrol_octet_plage', 'change'), None) -%}
+          {%- set sv = as_datetime(state_attr('sensor.exacontrol_octet_plage', 'suivi_depuis'), None) -%}
+          {%- set dot = '' -%}
+          {%- if d is number -%}
+            {%- set st = now().replace(hour=(d // 60) % 24, minute=d % 60, second=0, microsecond=0) -%}
+            {%- if st > now() -%}{%- set st = st - timedelta(days=1) -%}{%- endif -%}
+            {%- if ch is not none and ch >= st -%}{%- set dot = ' 🟢' -%}
+            {%- elif sv is none or sv > st -%}{%- set dot = ' ⚪' -%}
+            {%- elif now() - st < timedelta(minutes=15) -%}{%- set dot = ' 🟠' -%}
+            {%- else -%}{%- set dot = ' 🔴' -%}{%- endif -%}
+          {%- endif -%}
+          PROG CHAUFFAGE {{ '%g' % pt }}°C → {{ pf }}{{ dot }}
         {%- elif c | is_number -%}
           PROG CHAUFFAGE {{ '%g' % (c | float) }}°C
         {%- else -%}inconnue{%- endif -%}
