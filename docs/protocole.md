@@ -334,3 +334,31 @@ Séquences reproduites telles qu'observées sur le thermostat (chaque trame atte
 Hypothèses non vérifiées : un programme d'une seule plage est codé avec 24:00 comme horaire ;
 la relecture d'un registre se fait comme la rafale du thermostat (`B509 29`, données
 `29 RR RR`).
+
+## 8. Mise en service de l'ESP32 + CC1101 (09/12/2026)
+
+Premier montage en écoute (ESP32 DevKit + module CC1101 868 MHz, composant ESPHome
+`esphome-exacontrol`), branché en USB près de la chaudière.
+
+- **Réglages radio du CC1101 confirmés** : 868,287 MHz, 2-FSK, 38,4 kBd, excursion 20 kHz,
+  filtre 135 kHz. Toutes les trames du thermostat et du récepteur sont reçues avec un CRC valide.
+- **Niveau reçu** : thermostat à -45 dBm à 40 cm, -50 à -68 dBm à sa place habituelle ; les
+  accusés du récepteur sont captés quand l'ESP32 est près de la chaudière (« Liaison récepteur »).
+- **Décalage de fréquence** : environ +33 kHz entre le quartz du module et l'émetteur. Il reste
+  dans le filtre ; à corriger si la portée manque en émission.
+- **Trames invalides** : rares (une en une heure), sans conséquence.
+- **Diagnostic câblage** : un identifiant de puce `0x0F0F` au lieu de `0x0014` signifie que le
+  CC1101 ne reçoit que des zéros sur MOSI (il renvoie alors son octet d'état « repos, 15 places »).
+- **Réglages captés** en parcourant les menus du thermostat : programme de chaque jour, chauffage
+  et programme ON, eau chaude ON à 49 °C, absence (dates et 13 °C proposés par défaut). Ils sont
+  gardés en mémoire flash par l'ESP32.
+- **Pas de programme eau chaude** sur cet E7R : les registres 0x42 à 0x50 ne sont jamais envoyés.
+  La température constante (0x22) n'est envoyée que lorsqu'on la règle (programme OFF).
+- **Annulation d'une modification temporaire** : seul `0x23 = 00` part ; la dernière consigne
+  (0x24) reste celle de la modification jusqu'au prochain envoi du thermostat.
+- **Température extérieure** : l'octet `TT` de la réponse date/heure est confirmé (12 °C).
+- **Cohabitation USB** : la clé Zigbee Sonoff (CP210x) et l'ESP32 (CP2102) se disputent
+  `/dev/ttyUSB0` ; Zigbee2MQTT doit utiliser le chemin `/dev/serial/by-id/…`.
+- **Cohabitation radio (hypothèse à confirmer)** : la clé RTL-SDR, posée à côté de l'ESP32, a
+  cessé de capter le thermostat dès qu'il a été remis à sa place, sans erreur dans rtl_433.
+  Le CC1101 en réception rayonne faiblement près de 868 MHz ; à vérifier en éloignant l'ESP32.
