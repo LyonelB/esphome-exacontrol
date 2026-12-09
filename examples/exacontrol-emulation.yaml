@@ -1,18 +1,31 @@
 # Exacontrol: thermostat emulation (EXPERIMENTAL).
 # Only use with the real Exacontrol switched off (batteries removed).
-# To go back: stop the ESP32, put the batteries back in the Exacontrol.
+# To go back: stop the ESP32 (or set allow_transmit: false), put the batteries back in the Exacontrol.
 #
-# How it works, every 10 minutes (like the real thermostat):
-#   1. read the boiler clock,
-#   2. send a room temperature (taken from a Home Assistant sensor),
-#   3. send a 30 minute setpoint: "demand" if the heat_demand switch is on, "idle" otherwise.
-# Safety: if Home Assistant has been unreachable for longer than the fallback delay,
-# the heat demand is dropped and the idle setpoint is sent. The boiler keeps its own
-# frost protection.
+# The ESP32 takes the thermostat's place and offers what its menus offer:
+#   - switches: heating, heating programme, hot water, hot water programme;
+#   - numbers: hot water setpoint, constant temperature (programme OFF);
+#   - Home Assistant actions: temporary override (duration or end time), day programmes,
+#     absence, boiler clock, read back.
+#
+# Two ways to drive the boiler ("Mode de pilotage"):
+#   - "Chaudière centrale (VTherm)": Versatile Thermostat turns "Demande de chauffage" on and
+#     off. Every 10 minutes (and at each change) the ESP32 sends the temperature of the
+#     reference room (the one furthest below its target, computed in Home Assistant) and, as
+#     a 30 minute override, its target when heat is wanted, the idle setpoint otherwise.
+#     The boiler modulates as it does today with the real thermostat.
+#   - "Programme du récepteur": like the real thermostat. The receiver applies its own
+#     programme; the ESP32 only sends the room temperature every 10 minutes.
+#
+# Safety: if Home Assistant is unreachable longer than the fallback delay, the heat demand is
+# dropped and the idle setpoint is sent. The boiler keeps its own frost protection.
 
 substitutions:
-  # Home Assistant sensor used as "room temperature" for the boiler.
-  reference_temperature: sensor.sawf_08p_temperature
+  # Home Assistant sensor: temperature of the reference room, with its target in the
+  # "consigne" attribute (see home-assistant/exacontrol_esp32_templates.yaml).
+  reference_sensor: sensor.chaudiere_piece_de_reference
+  # Room temperature sent in "Programme du récepteur" mode (where the Exacontrol used to be).
+  room_sensor: sensor.h5075_cb7d_temperature
 
 packages:
   listen: !include exacontrol-listen.yaml
@@ -22,48 +35,130 @@ exacontrol:
   network_id: A1 B2 C3 D4      # replace with yours
   allow_transmit: true
 
-# Manual actions, callable from Home Assistant (Developer tools > Actions).
 api:
   actions:
+    # MODIF TEMPOR.: temperature for a duration, or until an end time "HH:MM".
     - action: exacontrol_override
       variables:
         temperature: float
         minutes: int
       then:
-        - lambda: 'id(exa).send_override(temperature, minutes);'
-    - action: exacontrol_cancel_override
-      then:
-        - lambda: 'id(exa).cancel_override();'
-    - action: exacontrol_room_temperature
+        - lambda: |-
+            if (id(exa).send_override(temperature, minutes))
+              id(manual_until) = millis() + (uint32_t) minutes * 60000u;
+    - action: exacontrol_override_until
       variables:
         temperature: float
+        end_time: string
       then:
-        - lambda: 'id(exa).send_room_temperature(temperature);'
-    - action: exacontrol_request_time
+        - lambda: |-
+            int h = 0, m = 0;
+            if (sscanf(end_time.c_str(), "%d:%d", &h, &m) != 2) {
+              ESP_LOGW("exacontrol", "end_time must look like 18:30");
+              return;
+            }
+            const int now = id(exa).boiler_minute_of_day();
+            if (now >= 0 && id(exa).send_override_until(temperature, h, m)) {
+              const int end = h * 60 + m;
+              const int d = end > now ? end - now : end + 1440 - now;
+              id(manual_until) = millis() + (uint32_t) d * 60000u;
+            }
+    - action: exacontrol_cancel_override
       then:
-        - lambda: 'id(exa).request_datetime();'
+        - lambda: |-
+            id(exa).cancel_override();
+            id(manual_until) = 0;
+        - script.execute: send_order
+    # PROG CHAUFFAGE: days "lundi", "lun-ven", "1-5", "tous"...
+    # program "00:00 17, 07:50 19, 22:30 17" (up to 7 slots, 10 minute steps).
+    - action: exacontrol_heating_program
+      variables:
+        days: string
+        program: string
+      then:
+        - lambda: 'id(exa).set_heating_program(days, program);'
+    # Hot water programme: "00:00 off, 06:00 on, 22:00 off".
+    - action: exacontrol_dhw_program
+      variables:
+        days: string
+        program: string
+      then:
+        - lambda: 'id(exa).set_dhw_program(days, program);'
+    # ABSENCE: dates "2026-12-24 18:00".
+    - action: exacontrol_vacation
+      variables:
+        start: string
+        end: string
+        temperature: float
+      then:
+        - lambda: 'id(exa).set_vacation(start, end, temperature);'
+    - action: exacontrol_cancel_vacation
+      then:
+        - lambda: 'id(exa).cancel_vacation();'
+    # PARAMETRES > Date / Heure: "2026-12-09 20:30".
+    - action: exacontrol_set_clock
+      variables:
+        date_time: string
+      then:
+        - lambda: |-
+            int y, mo, d, h, mi;
+            if (sscanf(date_time.c_str(), "%d-%d-%d %d:%d", &y, &mo, &d, &h, &mi) == 5)
+              id(exa).set_boiler_datetime(y, mo, d, h, mi, 0);
+            else
+              ESP_LOGW("exacontrol", "date_time must look like 2026-12-09 20:30");
+    # Read the settings back from the receiver (experimental).
+    - action: exacontrol_read_settings
+      then:
+        - lambda: 'id(exa).read_settings();'
 
 globals:
   # millis() when the Home Assistant connection was lost, 0 when connected.
   - id: ha_lost_since
     type: uint32_t
     initial_value: '0'
+  # millis() until which a manual override has priority over the automation, 0 if none.
+  - id: manual_until
+    type: uint32_t
+    initial_value: '0'
 
 sensor:
   - platform: homeassistant
     id: ref_temp
-    entity_id: ${reference_temperature}
+    entity_id: ${reference_sensor}
+    internal: true
+  - platform: homeassistant
+    id: ref_target
+    entity_id: ${reference_sensor}
+    attribute: consigne
+    internal: true
+  - platform: homeassistant
+    id: room_temp
+    entity_id: ${room_sensor}
     internal: true
 
 script:
   - id: send_order
-    mode: single
+    mode: queued
+    max_runs: 2
     then:
       - lambda: |-
-          // Room temperature for the boiler: HA reference, or a neutral value.
-          float room = id(ref_temp).state;
-          if (std::isnan(room)) room = 19.0f;
-          id(exa).send_room_temperature(room);
+          if (!id(exa).has_boiler_clock()) {
+            id(exa).request_datetime();
+          }
+          const bool central = id(drive_mode).current_option() == std::string("Chaudière centrale (VTherm)");
+
+          // Room temperature for the boiler.
+          float room = central ? id(ref_temp).state : id(room_temp).state;
+          if (!std::isnan(room))
+            id(exa).send_room_temperature(room);
+
+          if (!central)
+            return;  // the receiver applies its own programme
+
+          // A manual override keeps priority until its end.
+          if (id(manual_until) != 0 && (int32_t) (millis() - id(manual_until)) < 0)
+            return;
+          id(manual_until) = 0;
 
           const bool ha_ok = id(ha_lost_since) == 0 ||
               (millis() - id(ha_lost_since)) < (uint32_t) id(fallback_delay).state * 60000u;
@@ -71,8 +166,10 @@ script:
             ESP_LOGW("exacontrol", "Home Assistant unreachable: fallback, heat demand dropped");
             id(heat_demand).publish_state(false);
           }
+          float target = id(ref_target).state;
+          if (std::isnan(target)) target = id(demand_fallback_temp).state;
           const bool demand = ha_ok && id(heat_demand).state;
-          id(exa).send_override(demand ? id(demand_temp).state : id(idle_temp).state, 30);
+          id(exa).send_override(demand ? target + id(demand_offset).state : id(idle_temp).state, 30);
 
 interval:
   # Track the Home Assistant connection.
@@ -84,20 +181,114 @@ interval:
           } else if (id(ha_lost_since) == 0) {
             id(ha_lost_since) = millis() | 1;
           }
-  # The 10 minute cycle.
+  # The 10 minute cycle, like the real thermostat.
   - interval: 10min
     then:
       - lambda: 'id(exa).request_datetime();'
       - delay: 10s
       - script.execute: send_order
 
-number:
+select:
   - platform: template
-    id: demand_temp
-    name: Consigne envoyée en demande
+    id: drive_mode
+    name: Mode de pilotage
+    icon: mdi:radiator
     optimistic: true
     restore_value: true
-    initial_value: 25
+    options:
+      - Chaudière centrale (VTherm)
+      - Programme du récepteur
+    initial_option: Chaudière centrale (VTherm)
+    set_action:
+      - lambda: |-
+          // Back to the receiver programme: end the override sent by the automation.
+          if (x == "Programme du récepteur") id(exa).cancel_override();
+      - script.execute: send_order
+
+# Driven by the Versatile Thermostat "central boiler" feature, and the thermostat menus.
+switch:
+  - platform: template
+    id: heat_demand
+    name: Demande de chauffage
+    icon: mdi:fire
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - script.execute: send_order
+    on_turn_off:
+      - script.execute: send_order
+  - platform: template
+    name: Chauffage (menu)
+    icon: mdi:radiator
+    lambda: 'return id(exa).get_flag(0x0003);'
+    turn_on_action:
+      - lambda: 'id(exa).set_heating_enabled(true);'
+    turn_off_action:
+      - lambda: 'id(exa).set_heating_enabled(false);'
+  - platform: template
+    name: Programme chauffage (menu)
+    icon: mdi:calendar-clock
+    lambda: 'return id(exa).get_flag(0x0002);'
+    turn_on_action:
+      - lambda: 'id(exa).set_heating_program_enabled(true);'
+    turn_off_action:
+      - lambda: 'id(exa).set_heating_program_enabled(false);'
+  - platform: template
+    name: Eau chaude (menu)
+    icon: mdi:water-boiler
+    lambda: 'return id(exa).get_flag(0x0041);'
+    turn_on_action:
+      - lambda: 'id(exa).set_dhw_enabled(true);'
+    turn_off_action:
+      - lambda: 'id(exa).set_dhw_enabled(false);'
+  - platform: template
+    name: Programme eau chaude (menu)
+    icon: mdi:calendar-clock
+    lambda: 'return id(exa).get_flag(0x0042);'
+    turn_on_action:
+      - lambda: 'id(exa).set_dhw_program_enabled(true);'
+    turn_off_action:
+      - lambda: 'id(exa).set_dhw_program_enabled(false);'
+
+number:
+  - platform: template
+    name: Consigne eau chaude (menu)
+    icon: mdi:water-thermometer
+    min_value: 38
+    max_value: 60
+    step: 1
+    unit_of_measurement: "°C"
+    lambda: 'return id(exa).get_temperature(0x0040);'
+    set_action:
+      - lambda: 'id(exa).set_dhw_setpoint(x);'
+  - platform: template
+    name: Température constante (menu)
+    icon: mdi:thermometer
+    min_value: 5
+    max_value: 30
+    step: 0.5
+    unit_of_measurement: "°C"
+    lambda: 'return id(exa).get_temperature(0x0022);'
+    set_action:
+      - lambda: 'id(exa).set_constant_setpoint(x);'
+  # Central boiler settings.
+  - platform: template
+    id: demand_offset
+    name: Écart ajouté à la consigne en demande
+    optimistic: true
+    restore_value: true
+    initial_value: 0.5
+    min_value: 0
+    max_value: 5
+    step: 0.5
+    unit_of_measurement: "°C"
+    entity_category: config
+  - platform: template
+    id: demand_fallback_temp
+    name: Consigne en demande sans pièce de référence
+    optimistic: true
+    restore_value: true
+    initial_value: 20
     min_value: 15
     max_value: 30
     step: 0.5
@@ -125,15 +316,3 @@ number:
     step: 10
     unit_of_measurement: min
     entity_category: config
-
-# Driven by the Versatile Thermostat "central boiler" feature.
-switch:
-  - platform: template
-    id: heat_demand
-    name: Demande de chauffage
-    optimistic: true
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - script.execute: send_order
-    on_turn_off:
-      - script.execute: send_order

@@ -15,6 +15,20 @@ from . import CONF_EXACONTROL_ID, ExacontrolComponent
 CONF_ROOM_TEMPERATURE = "room_temperature"
 CONF_SETPOINT = "setpoint"
 CONF_RSSI = "rssi"
+CONF_OUTDOOR_TEMPERATURE = "outdoor_temperature"
+CONF_CONSTANT_SETPOINT = "constant_setpoint"
+CONF_DHW_SETPOINT = "dhw_setpoint"
+CONF_VACATION_TEMPERATURE = "vacation_temperature"
+
+
+def _temperature(decimals=1, state_class=STATE_CLASS_MEASUREMENT):
+    return sensor.sensor_schema(
+        unit_of_measurement=UNIT_CELSIUS,
+        accuracy_decimals=decimals,
+        device_class=DEVICE_CLASS_TEMPERATURE,
+        state_class=state_class,
+    )
+
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -38,6 +52,10 @@ CONFIG_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_MEASUREMENT,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ),
+        cv.Optional(CONF_OUTDOOR_TEMPERATURE): _temperature(0),
+        cv.Optional(CONF_CONSTANT_SETPOINT): _temperature(),
+        cv.Optional(CONF_DHW_SETPOINT): _temperature(),
+        cv.Optional(CONF_VACATION_TEMPERATURE): _temperature(),
     }
 )
 
@@ -50,3 +68,11 @@ async def to_code(config):
         cg.add(parent.set_setpoint_sensor(await sensor.new_sensor(conf)))
     if conf := config.get(CONF_RSSI):
         cg.add(parent.set_rssi_sensor(await sensor.new_sensor(conf)))
+    if conf := config.get(CONF_OUTDOOR_TEMPERATURE):
+        cg.add(parent.set_outdoor_temperature_sensor(await sensor.new_sensor(conf)))
+    if conf := config.get(CONF_CONSTANT_SETPOINT):
+        cg.add(parent.set_constant_setpoint_sensor(await sensor.new_sensor(conf)))
+    if conf := config.get(CONF_DHW_SETPOINT):
+        cg.add(parent.set_dhw_setpoint_sensor(await sensor.new_sensor(conf)))
+    if conf := config.get(CONF_VACATION_TEMPERATURE):
+        cg.add(parent.set_vacation_temperature_sensor(await sensor.new_sensor(conf)))

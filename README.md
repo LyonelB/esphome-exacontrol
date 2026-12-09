@@ -69,28 +69,77 @@ Partez de [`examples/exacontrol-listen.yaml`](examples/exacontrol-listen.yaml).
 | text_sensor | `setpoint_until` | fin de validité de la consigne |
 | text_sensor | `boiler_time` | heure de la chaudière |
 | text_sensor | `last_frame` | dernière trame décodée (diagnostic) |
+| sensor | `outdoor_temperature` | température extérieure (degrés entiers, relayée par le récepteur) |
+| sensor | `constant_setpoint` | température constante (programme OFF) |
+| sensor | `dhw_setpoint` | consigne eau chaude |
+| sensor | `vacation_temperature` | température pendant l'absence |
+| binary_sensor | `heating_enabled`, `heating_program_enabled` | menu Chauffage : ON/OFF, Programme |
+| binary_sensor | `dhw_enabled`, `dhw_program_enabled` | menu Eau chaude : ON/OFF, Programme |
+| binary_sensor | `vacation_active` | absence programmée |
+| text_sensor | `heating_program` : `monday` … `sunday` | programme du jour, `00:00 17° · 07:50 19° · 22:30 17°` |
+| text_sensor | `dhw_program` : `monday` … `sunday` | programme eau chaude, `00:00 OFF · 06:00 ON · 22:00 OFF` |
+| text_sensor | `vacation_start`, `vacation_end` | début et fin de l'absence |
+
+Les réglages (programmes, eau chaude, absence…) ne passent sur la radio que lorsqu'on les
+modifie sur le thermostat. Le composant les garde en mémoire flash : ils restent affichés après
+un redémarrage de l'ESP32. Pour les obtenir une première fois, faites défiler chaque jour du
+programme sur le thermostat en validant avec OK.
 
 ### Émulation (expérimental)
 
-Voir [`examples/exacontrol-emulation.yaml`](examples/exacontrol-emulation.yaml). Toutes les
-10 minutes, comme le vrai thermostat, l'ESP32 lit l'heure de la chaudière, envoie une
-température ambiante (prise sur un capteur Home Assistant) et une consigne valable 30 minutes :
-consigne « demande » si l'interrupteur **Demande de chauffage** est activé, consigne « repos »
-sinon. Cet interrupteur est fait pour être piloté par la fonction « chaudière centrale »
-de Versatile Thermostat.
+Voir [`examples/exacontrol-emulation.yaml`](examples/exacontrol-emulation.yaml). L'ESP32 prend
+la place du thermostat (piles retirées) et reprend ses menus :
+
+- interrupteurs Chauffage, Programme chauffage, Eau chaude, Programme eau chaude ;
+- nombres Consigne eau chaude et Température constante ;
+- actions Home Assistant : modification temporaire (durée ou heure de fin), programme d'un ou
+  plusieurs jours, absence, réglage de l'horloge de la chaudière, relecture des réglages.
+
+Deux modes de pilotage :
+
+- **Chaudière centrale (VTherm)** : la fonction « chaudière centrale » de
+  [Versatile Thermostat](https://github.com/jmcollin78/versatile_thermostat) active
+  l'interrupteur **Demande de chauffage**. Toutes les 10 minutes, et à chaque changement,
+  l'ESP32 envoie la température de la pièce de référence (celle qui est la plus en dessous de
+  sa consigne, calculée dans Home Assistant par
+  [`exacontrol_esp32_templates.yaml`](examples/home-assistant/exacontrol_esp32_templates.yaml))
+  et, pour 30 minutes, sa consigne en demande ou la consigne « repos » sinon. La chaudière se
+  régule comme avec le vrai thermostat. Une modification temporaire manuelle reste prioritaire
+  jusqu'à son terme.
+- **Programme du récepteur** : comme le vrai thermostat. Le récepteur applique son programme,
+  l'ESP32 envoie la température ambiante toutes les 10 minutes.
 
 **Mode secours :** si Home Assistant est injoignable plus longtemps que le délai réglé
 (30 minutes par défaut), la demande de chauffage est abandonnée et la consigne « repos »
 est envoyée. La chaudière garde sa propre protection hors-gel.
 
-Fonctions disponibles dans les lambdas :
+Fonctions disponibles dans les lambdas (chaque écriture est répétée jusqu'à l'accusé du
+récepteur, et refusée si `allow_transmit` est faux) :
 
 ```cpp
-id(exa).request_datetime();               // lit l'heure de la chaudière (nécessaire avant le reste)
-id(exa).send_override(21.5, 30);          // consigne 21,5 °C pendant 30 minutes
-id(exa).cancel_override();
+id(exa).request_datetime();                       // lit l'heure de la chaudière (nécessaire avant une modif. tempor.)
 id(exa).send_room_temperature(19.2);
+id(exa).send_override(21.5, 30);                  // 21,5 °C pendant 30 minutes
+id(exa).send_override_until(21.5, 18, 30);        // 21,5 °C jusqu'à 18:30
+id(exa).cancel_override();
+id(exa).set_heating_enabled(true);
+id(exa).set_heating_program_enabled(true);
+id(exa).set_constant_setpoint(19.0);
+id(exa).set_heating_program("lun-ven", "00:00 17, 06:30 19, 08:00 17, 17:30 19, 22:30 17");
+id(exa).set_dhw_enabled(true);
+id(exa).set_dhw_setpoint(50);
+id(exa).set_dhw_program("tous", "00:00 off, 06:00 on, 22:00 off");
+id(exa).set_vacation("2026-12-24 08:00", "2026-12-28 18:00", 12.0);
+id(exa).cancel_vacation();
+id(exa).set_boiler_datetime(2026, 12, 9, 20, 30);
+id(exa).read_settings();                          // relecture (commande 29), expérimental
+id(exa).get_flag(0x0003);                         // état connu d'un registre (optional<bool>)
+id(exa).get_temperature(0x0040);                  // (optional<float>)
+id(exa).get_day_program(false, 0);                // programme du lundi, en texte
 ```
+
+Programmes : 7 plages au plus, la première à 00:00, horaires par pas de 10 minutes.
+Jours : `lundi`, `lun-ven`, `1-5`, `samedi,dimanche`, `semaine`, `weekend`, `tous`.
 
 Retour en arrière : arrêtez l'ESP32 (ou `allow_transmit: false`) et remettez les piles
 du thermostat d'origine.

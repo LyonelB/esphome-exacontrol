@@ -316,3 +316,21 @@ registres avec la commande `29` : `B509 29 NN RR RR valeur`. **Ici la valeur est
 poids fort d'abord** (`24 00 01 30` = 19,0 °C, `25 00 00 07 7B C8`), et seuls les premiers
 octets sont significatifs (le reste ressemble à un tampon non effacé). Le changement de date
 a aussi mis fin à la modification temporaire (`0x0023 = 00`, puis `0x0038 = 00`).
+
+### Écritures reprises par l'émulation
+
+Séquences reproduites telles qu'observées sur le thermostat (chaque trame attend son accusé) :
+
+| Action | Trames |
+|---|---|
+| Modification temporaire | `0x24` consigne, `0x23 = 01`, `0x25` fin, `0x38 = 00` |
+| Annulation | `0x23 = 00`, `0x38 = 00` |
+| Chauffage ON/OFF, eau chaude ON/OFF, consignes | le registre, puis `0x38 = 00` |
+| Programme | les horaires (`0x05` à `0x0B`, ou `0x43` à `0x49`) des jours concernés, puis les valeurs (`0x0C` à `0x12`, ou `0x4A` à `0x50`), puis `0x38 = 00` |
+| Absence | `0x55` début, `0x54 = 01`, `0x56 = 01`, `0x57` fin, `0x58` température |
+| Fin d'absence | `0x54 = 00` |
+| Horloge | `B516 00 08 00 ss mm hh JJ MM js AA` (réponse du récepteur inconnue), puis demande d'heure |
+
+Hypothèses non vérifiées : un programme d'une seule plage est codé avec 24:00 comme horaire ;
+la relecture d'un registre se fait comme la rafale du thermostat (`B509 29`, données
+`29 RR RR`).

@@ -1,0 +1,67 @@
+# Reference room for the ESP32 thermostat emulation, mode "Chaudière centrale (VTherm)".
+#
+# Among the Versatile Thermostats that are heating (all of them if none is), the room
+# furthest below its target. State: its temperature (sent to the boiler as room temperature).
+# Attribute "consigne": its target (sent as setpoint while heat is wanted).
+#
+# Put this file in a folder included with `template: !include_dir_merge_list templates`
+# and adapt the list of climate entities (repeated in each template).
+
+- sensor:
+    - name: Chaudière pièce de référence
+      unique_id: chaudiere_piece_de_reference
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      icon: mdi:home-thermometer
+      availability: >-
+        {%- set rooms = ['climate.vtherm_salon', 'climate.vtherm_ch_parentale',
+                         'climate.vtherm_ch_clement', 'climate.vtherm_bureau_etage'] -%}
+        {{ rooms | select('has_value') | list | count > 0 }}
+      state: >-
+        {%- set rooms = ['climate.vtherm_salon', 'climate.vtherm_ch_parentale',
+                         'climate.vtherm_ch_clement', 'climate.vtherm_bureau_etage'] -%}
+        {%- set heating = rooms | select('is_state_attr', 'hvac_action', 'heating') | list -%}
+        {%- set ns = namespace(best='', gap=-99) -%}
+        {%- for e in (heating if heating else rooms) -%}
+          {%- set c = state_attr(e, 'current_temperature') -%}
+          {%- set t = state_attr(e, 'temperature') -%}
+          {%- if c is number and t is number and (t - c) > ns.gap -%}
+            {%- set ns.best = e -%}
+            {%- set ns.gap = t - c -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ state_attr(ns.best, 'current_temperature') if ns.best else none }}
+      attributes:
+        piece: >-
+          {%- set rooms = ['climate.vtherm_salon', 'climate.vtherm_ch_parentale',
+                           'climate.vtherm_ch_clement', 'climate.vtherm_bureau_etage'] -%}
+          {%- set heating = rooms | select('is_state_attr', 'hvac_action', 'heating') | list -%}
+          {%- set ns = namespace(best='', gap=-99) -%}
+          {%- for e in (heating if heating else rooms) -%}
+            {%- set c = state_attr(e, 'current_temperature') -%}
+            {%- set t = state_attr(e, 'temperature') -%}
+            {%- if c is number and t is number and (t - c) > ns.gap -%}
+              {%- set ns.best = e -%}
+              {%- set ns.gap = t - c -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.best }}
+        consigne: >-
+          {%- set rooms = ['climate.vtherm_salon', 'climate.vtherm_ch_parentale',
+                           'climate.vtherm_ch_clement', 'climate.vtherm_bureau_etage'] -%}
+          {%- set heating = rooms | select('is_state_attr', 'hvac_action', 'heating') | list -%}
+          {%- set ns = namespace(best='', gap=-99) -%}
+          {%- for e in (heating if heating else rooms) -%}
+            {%- set c = state_attr(e, 'current_temperature') -%}
+            {%- set t = state_attr(e, 'temperature') -%}
+            {%- if c is number and t is number and (t - c) > ns.gap -%}
+              {%- set ns.best = e -%}
+              {%- set ns.gap = t - c -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ state_attr(ns.best, 'temperature') if ns.best else none }}
+        demande: >-
+          {%- set rooms = ['climate.vtherm_salon', 'climate.vtherm_ch_parentale',
+                           'climate.vtherm_ch_clement', 'climate.vtherm_bureau_etage'] -%}
+          {{ rooms | select('is_state_attr', 'hvac_action', 'heating') | list | count > 0 }}

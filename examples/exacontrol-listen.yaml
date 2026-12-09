@@ -67,6 +67,14 @@ sensor:
       name: Consigne en cours
     rssi:
       name: Signal thermostat
+    outdoor_temperature:
+      name: Température extérieure
+    constant_setpoint:
+      name: Température constante
+    dhw_setpoint:
+      name: Consigne eau chaude
+    vacation_temperature:
+      name: Température absence
 
 binary_sensor:
   - platform: exacontrol
@@ -74,6 +82,16 @@ binary_sensor:
       name: Modification temporaire
     receiver_link:
       name: Liaison récepteur
+    heating_enabled:
+      name: Chauffage
+    heating_program_enabled:
+      name: Programme chauffage
+    dhw_enabled:
+      name: Eau chaude
+    dhw_program_enabled:
+      name: Programme eau chaude
+    vacation_active:
+      name: Absence
 
 text_sensor:
   - platform: exacontrol
@@ -83,3 +101,38 @@ text_sensor:
       name: Heure chaudière
     last_frame:
       name: Dernière trame
+    # Day programmes, as sent by the thermostat when they are edited (kept across reboots).
+    heating_program:
+      monday:
+        name: Programme lundi
+      tuesday:
+        name: Programme mardi
+      wednesday:
+        name: Programme mercredi
+      thursday:
+        name: Programme jeudi
+      friday:
+        name: Programme vendredi
+      saturday:
+        name: Programme samedi
+      sunday:
+        name: Programme dimanche
+    dhw_program:
+      monday:
+        name: Eau chaude lundi
+      tuesday:
+        name: Eau chaude mardi
+      wednesday:
+        name: Eau chaude mercredi
+      thursday:
+        name: Eau chaude jeudi
+      friday:
+        name: Eau chaude vendredi
+      saturday:
+        name: Eau chaude samedi
+      sunday:
+        name: Eau chaude dimanche
+    vacation_start:
+      name: Début absence
+    vacation_end:
+      name: Fin absence

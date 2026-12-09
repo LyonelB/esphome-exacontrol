@@ -1,6 +1,9 @@
 #include "exacontrol.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+
+#include <cmath>
 
 namespace esphome::exacontrol {
 
@@ -12,6 +15,9 @@ static const char *const TAG = "exacontrol";
 static const uint32_t LINK_TIMEOUT_MS = 25 * 60 * 1000;
 static const uint32_t ACK_TIMEOUT_MS = 1500;
 static const uint8_t MAX_TRIES = 4;
+// Flash: register values are saved this long after the last change (fewer writes).
+static const uint32_t SAVE_DELAY_MS = 30 * 1000;
+static const uint32_t STORE_VERSION = 1;
 
 void ExacontrolComponent::setup() {
   if (this->radio_ == nullptr) {
@@ -19,6 +25,14 @@ void ExacontrolComponent::setup() {
     this->mark_failed();
     return;
   }
+  // Settings seen on the radio are kept across reboots: the thermostat only sends them when
+  // they change.
+  this->store_.clear();
+  this->pref_ = global_preferences->make_preference<RegisterStore>(fnv1_hash("exacontrol_registers") + STORE_VERSION);
+  if (!this->pref_.load(&this->store_))
+    this->store_.clear();
+  this->store_.clear_volatile();
+  this->publish_all_();
 #ifdef USE_BINARY_SENSOR
   if (this->receiver_link_sensor_ != nullptr)
     this->receiver_link_sensor_->publish_initial_state(false);
@@ -35,6 +49,10 @@ void ExacontrolComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  Thermostat address: 0x%02X", this->thermostat_addr_);
   ESP_LOGCONFIG(TAG, "  Receiver address: 0x%02X", this->receiver_addr_);
   ESP_LOGCONFIG(TAG, "  Transmit: %s", this->allow_transmit_ ? "ALLOWED (experimental)" : "disabled (listen only)");
+  size_t known = 0;
+  for (size_t i = 0; i < TRACKED_COUNT; i++)
+    known += this->store_.len[i] > 0;
+  ESP_LOGCONFIG(TAG, "  Settings known: %u of %u registers", (unsigned) known, (unsigned) TRACKED_COUNT);
 }
 
 bool ExacontrolComponent::receiver_link_ok() const {
@@ -99,11 +117,24 @@ void ExacontrolComponent::handle_frame_(const Frame &f, float rssi) {
     // The last byte is left over from the receiver's buffer; the value sits in between.
     if (f.data.size() > 3)
       this->handle_register_value_(reg, f.data.data() + 2, f.data.size() - 3);
-    if (!this->queue_.empty() && this->queue_.front().expect_ack && this->queue_.front().reg == reg &&
+    if (!this->queue_.empty() && this->queue_.front().await == Await::ACK && this->queue_.front().reg == reg &&
         this->queue_.front().tries > 0) {
       ESP_LOGI(TAG, "Receiver acknowledged register 0x%04X", reg);
       this->queue_.pop_front();
     }
+    return;
+  }
+
+  if (is_sync_answer(f, this->receiver_addr_)) {
+    uint16_t reg;
+    std::vector<uint8_t> v;
+    if (decode_sync_answer(f, reg, v))
+      this->handle_register_value_(reg, v.data(), v.size());
+    else
+      reg = uint16_t(f.data[0]) | (uint16_t(f.data[1]) << 8);
+    if (!this->queue_.empty() && this->queue_.front().await == Await::READ && this->queue_.front().reg == reg &&
+        this->queue_.front().tries > 0)
+      this->queue_.pop_front();
     return;
   }
 
@@ -119,13 +150,19 @@ void ExacontrolComponent::handle_frame_(const Frame &f, float rssi) {
         this->boiler_time_sensor_->publish_state(format_minutes_2009(this->clock_minutes_));
 #endif
     }
-    if (!this->queue_.empty() && this->queue_.front().frame.sb == SB_DATETIME && this->queue_.front().tries > 0)
+#ifdef USE_SENSOR
+    // Outdoor temperature (whole degrees, signed), relayed from the outdoor sensor.
+    if (f.data.size() >= 9 && this->outdoor_temperature_sensor_ != nullptr)
+      this->outdoor_temperature_sensor_->publish_state(float(int8_t(f.data[8])));
+#endif
+    if (!this->queue_.empty() && this->queue_.front().await == Await::DATETIME && this->queue_.front().tries > 0)
       this->queue_.pop_front();
     return;
   }
 }
 
 void ExacontrolComponent::handle_register_value_(uint16_t reg, const uint8_t *v, size_t n) {
+  // Live values, published every time.
   switch (reg) {
     case REG_ROOM_TEMP:
 #ifdef USE_SENSOR
@@ -154,6 +191,134 @@ void ExacontrolComponent::handle_register_value_(uint16_t reg, const uint8_t *v,
     default:
       break;
   }
+  // Settings, kept in memory (and in flash for the persistent ones).
+  const int idx = tracked_index(reg);
+  if (idx < 0)
+    return;
+  // A programme register must be complete; ignore short values.
+  if (n < TRACKED_REGISTERS[idx].width)
+    return;
+  if (this->store_.set(reg, v, n)) {
+    if (TRACKED_REGISTERS[idx].persistent)
+      this->schedule_save_();
+    this->publish_register_(reg);
+  }
+}
+
+void ExacontrolComponent::schedule_save_() {
+  this->set_timeout("save", SAVE_DELAY_MS, [this]() {
+    if (this->pref_.save(&this->store_))
+      ESP_LOGD(TAG, "Settings saved");
+  });
+}
+
+void ExacontrolComponent::publish_register_(uint16_t reg) {
+  const uint8_t *v = this->store_.get(reg);
+  if (v == nullptr)
+    return;
+  switch (reg) {
+#ifdef USE_SENSOR
+    case REG_CONSTANT_SETPOINT:
+      if (this->constant_setpoint_sensor_ != nullptr)
+        this->constant_setpoint_sensor_->publish_state(decode_temp(v[0], v[1]));
+      return;
+    case REG_DHW_SETPOINT:
+      if (this->dhw_setpoint_sensor_ != nullptr)
+        this->dhw_setpoint_sensor_->publish_state(decode_temp(v[0], v[1]));
+      return;
+    case REG_VACATION_TEMP:
+      if (this->vacation_temperature_sensor_ != nullptr)
+        this->vacation_temperature_sensor_->publish_state(decode_temp(v[0], v[1]));
+      return;
+#endif
+#ifdef USE_BINARY_SENSOR
+    case REG_HEATING_ENABLE:
+      if (this->heating_enabled_sensor_ != nullptr)
+        this->heating_enabled_sensor_->publish_state(v[0] != 0);
+      return;
+    case REG_HEATING_PROGRAM_ENABLE:
+      if (this->heating_program_enabled_sensor_ != nullptr)
+        this->heating_program_enabled_sensor_->publish_state(v[0] != 0);
+      return;
+    case REG_DHW_ENABLE:
+      if (this->dhw_enabled_sensor_ != nullptr)
+        this->dhw_enabled_sensor_->publish_state(v[0] != 0);
+      return;
+    case REG_DHW_PROGRAM_ENABLE:
+      if (this->dhw_program_enabled_sensor_ != nullptr)
+        this->dhw_program_enabled_sensor_->publish_state(v[0] != 0);
+      return;
+    case REG_VACATION_ENABLE:
+      if (this->vacation_active_sensor_ != nullptr)
+        this->vacation_active_sensor_->publish_state(v[0] != 0);
+      return;
+#endif
+#ifdef USE_TEXT_SENSOR
+    case REG_VACATION_START:
+      if (this->vacation_start_sensor_ != nullptr)
+        this->vacation_start_sensor_->publish_state(format_minutes_2009(read_u32_le(v)));
+      return;
+    case REG_VACATION_END:
+      if (this->vacation_end_sensor_ != nullptr)
+        this->vacation_end_sensor_->publish_state(format_minutes_2009(read_u32_le(v)));
+      return;
+#endif
+    default:
+      break;
+  }
+#ifdef USE_TEXT_SENSOR
+  // Programmes: a day needs both its times and its values.
+  int day = -1;
+  bool dhw = false;
+  if (reg >= REG_HEATING_TIMES_MON && reg < REG_HEATING_TIMES_MON + 7)
+    day = reg - REG_HEATING_TIMES_MON;
+  else if (reg >= REG_HEATING_TEMPS_MON && reg < REG_HEATING_TEMPS_MON + 7)
+    day = reg - REG_HEATING_TEMPS_MON;
+  else if (reg >= REG_DHW_TIMES_MON && reg < REG_DHW_TIMES_MON + 7)
+    day = reg - REG_DHW_TIMES_MON, dhw = true;
+  else if (reg >= REG_DHW_STATES_MON && reg < REG_DHW_STATES_MON + 7)
+    day = reg - REG_DHW_STATES_MON, dhw = true;
+  if (day < 0)
+    return;
+  text_sensor::TextSensor *ts = dhw ? this->dhw_program_sensor_[day] : this->heating_program_sensor_[day];
+  if (ts == nullptr)
+    return;
+  const std::string text = this->get_day_program(dhw, uint8_t(day));
+  if (!text.empty())
+    ts->publish_state(text);
+#endif
+}
+
+void ExacontrolComponent::publish_all_() {
+  for (size_t i = 0; i < TRACKED_COUNT; i++)
+    if (this->store_.len[i] > 0)
+      this->publish_register_(TRACKED_REGISTERS[i].reg);
+}
+
+optional<bool> ExacontrolComponent::get_flag(uint16_t reg) const {
+  const uint8_t *v = this->store_.get(reg);
+  if (v == nullptr)
+    return {};
+  return v[0] != 0;
+}
+
+optional<float> ExacontrolComponent::get_temperature(uint16_t reg) const {
+  if (!this->store_.has(reg, 2))
+    return {};
+  const uint8_t *v = this->store_.get(reg);
+  return decode_temp(v[0], v[1]);
+}
+
+std::string ExacontrolComponent::get_day_program(bool dhw, uint8_t day) const {
+  if (day > 6)
+    return "";
+  const uint16_t times_reg = (dhw ? REG_DHW_TIMES_MON : REG_HEATING_TIMES_MON) + day;
+  const uint16_t values_reg = (dhw ? REG_DHW_STATES_MON : REG_HEATING_TEMPS_MON) + day;
+  if (!this->store_.has(times_reg, 7) || !this->store_.has(values_reg, dhw ? 7 : 14))
+    return "";
+  const uint8_t *t = this->store_.get(times_reg);
+  const uint8_t *v = this->store_.get(values_reg);
+  return format_day(dhw ? decode_dhw_day(t, v) : decode_heating_day(t, v), dhw);
 }
 
 // ------------------------------------------------------------------ transmission (experimental)
@@ -178,14 +343,28 @@ bool ExacontrolComponent::can_transmit_(const char *what) {
   return true;
 }
 
-void ExacontrolComponent::enqueue_(const Frame &frame, bool expect_ack, uint16_t reg) {
+void ExacontrolComponent::enqueue_(const Frame &frame, Await await, uint16_t reg) {
   Pending p;
   p.frame = frame;
-  p.expect_ack = expect_ack;
+  p.await = await;
   p.reg = reg;
   p.next_ms = millis();
   this->queue_.push_back(p);
 }
+
+void ExacontrolComponent::write_register_(uint16_t reg, const std::vector<uint8_t> &value) {
+  this->enqueue_(make_write(this->network_id_, this->thermostat_addr_, this->receiver_addr_, reg, value), Await::ACK,
+                 reg);
+}
+
+void ExacontrolComponent::write_temp_(uint16_t reg, float t) {
+  uint8_t lo, hi;
+  encode_temp(t, lo, hi);
+  this->write_register_(reg, {lo, hi});
+}
+
+// The real thermostat ends each change with register 0x38 = 0.
+void ExacontrolComponent::commit_() { this->write_register_(REG_UNKNOWN_38, {0}); }
 
 void ExacontrolComponent::process_queue_() {
   if (this->queue_.empty())
@@ -204,8 +383,34 @@ void ExacontrolComponent::process_queue_() {
   const cc1101::CC1101Error err = this->radio_->transmit_packet(payload);
   if (err != cc1101::CC1101Error::NONE)
     ESP_LOGW(TAG, "Transmit error %d", (int) err);
+  if (p.await == Await::NOTHING) {
+    this->queue_.pop_front();
+    return;
+  }
   p.tries++;
   p.next_ms = now + ACK_TIMEOUT_MS + (p.tries * 250);
+}
+
+bool ExacontrolComponent::request_datetime() {
+  if (!this->can_transmit_("request_datetime"))
+    return false;
+  // Retried until the date/time answer arrives (handled in handle_frame_).
+  this->enqueue_(make_datetime_request(this->network_id_, this->thermostat_addr_, this->receiver_addr_),
+                 Await::DATETIME, 0);
+  return true;
+}
+
+bool ExacontrolComponent::send_room_temperature(float temperature) {
+  if (!this->can_transmit_("send_room_temperature"))
+    return false;
+  if (std::isnan(temperature) || temperature < -10.0f || temperature > 45.0f) {
+    ESP_LOGW(TAG, "send_room_temperature refused: %.1f C", temperature);
+    return false;
+  }
+  uint8_t lo, hi;
+  encode_temp(temperature, lo, hi);
+  this->write_register_(REG_ROOM_TEMP, {lo, hi, 0x00});
+  return true;
 }
 
 bool ExacontrolComponent::send_override(float temperature, uint32_t duration_minutes) {
@@ -216,52 +421,232 @@ bool ExacontrolComponent::send_override(float temperature, uint32_t duration_min
     ESP_LOGW(TAG, "send_override refused: boiler clock unknown yet (call request_datetime first)");
     return false;
   }
-  if (temperature < 5.0f || temperature > 30.0f) {
+  if (std::isnan(temperature) || temperature < 5.0f || temperature > 30.0f) {
     ESP_LOGW(TAG, "send_override refused: %.1f C out of range 5..30", temperature);
+    return false;
+  }
+  if (duration_minutes == 0 || duration_minutes > 7 * 1440) {
+    ESP_LOGW(TAG, "send_override refused: duration %u min out of range", (unsigned) duration_minutes);
     return false;
   }
   const uint32_t until = now_min + duration_minutes;
   // Same order as the real thermostat: setpoint, active flag, end time, register 0x38.
-  this->enqueue_(make_write_temp(this->network_id_, this->thermostat_addr_, this->receiver_addr_, REG_SETPOINT,
-                                 temperature),
-                 true, REG_SETPOINT);
-  this->enqueue_(make_write(this->network_id_, this->thermostat_addr_, this->receiver_addr_, REG_OVERRIDE_ACTIVE, {1}),
-                 true, REG_OVERRIDE_ACTIVE);
+  this->write_temp_(REG_SETPOINT, temperature);
+  this->write_register_(REG_OVERRIDE_ACTIVE, {1});
   this->enqueue_(make_write_minutes(this->network_id_, this->thermostat_addr_, this->receiver_addr_,
                                     REG_SETPOINT_UNTIL, until),
-                 true, REG_SETPOINT_UNTIL);
-  this->enqueue_(make_write(this->network_id_, this->thermostat_addr_, this->receiver_addr_, REG_UNKNOWN_38, {0}),
-                 true, REG_UNKNOWN_38);
+                 Await::ACK, REG_SETPOINT_UNTIL);
+  this->commit_();
   ESP_LOGI(TAG, "Override %.1f C until %s queued", temperature, format_minutes_2009(until).c_str());
   return true;
+}
+
+bool ExacontrolComponent::send_override_until(float temperature, uint8_t hour, uint8_t minute) {
+  uint32_t now_min;
+  if (!this->boiler_minutes_(now_min)) {
+    ESP_LOGW(TAG, "send_override_until refused: boiler clock unknown yet (call request_datetime first)");
+    return false;
+  }
+  if (hour > 23 || minute > 59) {
+    ESP_LOGW(TAG, "send_override_until refused: bad time %u:%02u", hour, minute);
+    return false;
+  }
+  const uint32_t now_of_day = now_min % 1440u;
+  const uint32_t target = uint32_t(hour) * 60u + minute;
+  const uint32_t duration = target > now_of_day ? target - now_of_day : target + 1440u - now_of_day;
+  return this->send_override(temperature, duration);
 }
 
 bool ExacontrolComponent::cancel_override() {
   if (!this->can_transmit_("cancel_override"))
     return false;
-  this->enqueue_(make_write(this->network_id_, this->thermostat_addr_, this->receiver_addr_, REG_OVERRIDE_ACTIVE, {0}),
-                 true, REG_OVERRIDE_ACTIVE);
-  this->enqueue_(make_write(this->network_id_, this->thermostat_addr_, this->receiver_addr_, REG_UNKNOWN_38, {0}),
-                 true, REG_UNKNOWN_38);
+  this->write_register_(REG_OVERRIDE_ACTIVE, {0});
+  this->commit_();
   return true;
 }
 
-bool ExacontrolComponent::send_room_temperature(float temperature) {
-  if (!this->can_transmit_("send_room_temperature"))
+bool ExacontrolComponent::set_heating_enabled(bool on) {
+  if (!this->can_transmit_("set_heating_enabled"))
     return false;
-  uint8_t lo, hi;
-  encode_temp(temperature, lo, hi);
-  this->enqueue_(
-      make_write(this->network_id_, this->thermostat_addr_, this->receiver_addr_, REG_ROOM_TEMP, {lo, hi, 0x00}), true,
-      REG_ROOM_TEMP);
+  this->write_register_(REG_HEATING_ENABLE, {uint8_t(on ? 1 : 0)});
+  this->commit_();
   return true;
 }
 
-bool ExacontrolComponent::request_datetime() {
-  if (!this->can_transmit_("request_datetime"))
+bool ExacontrolComponent::set_heating_program_enabled(bool on) {
+  if (!this->can_transmit_("set_heating_program_enabled"))
     return false;
-  // Retried until the date/time answer arrives (handled in handle_frame_).
-  this->enqueue_(make_datetime_request(this->network_id_, this->thermostat_addr_, this->receiver_addr_), false, 0);
+  this->write_register_(REG_HEATING_PROGRAM_ENABLE, {uint8_t(on ? 1 : 0)});
+  this->commit_();
+  return true;
+}
+
+bool ExacontrolComponent::set_constant_setpoint(float temperature) {
+  if (!this->can_transmit_("set_constant_setpoint"))
+    return false;
+  if (std::isnan(temperature) || temperature < 5.0f || temperature > 30.0f) {
+    ESP_LOGW(TAG, "set_constant_setpoint refused: %.1f C out of range 5..30", temperature);
+    return false;
+  }
+  this->write_temp_(REG_CONSTANT_SETPOINT, temperature);
+  this->commit_();
+  return true;
+}
+
+bool ExacontrolComponent::set_program_(bool dhw, const std::string &days, const std::string &program) {
+  const char *what = dhw ? "set_dhw_program" : "set_heating_program";
+  if (!this->can_transmit_(what))
+    return false;
+  const uint8_t mask = parse_days(days);
+  if (mask == 0) {
+    ESP_LOGW(TAG, "%s refused: days \"%s\" not understood (examples: lundi, lun-ven, 1-5, tous)", what,
+             days.c_str());
+    return false;
+  }
+  DayProgram p;
+  std::string error;
+  if (!parse_day_program(program, dhw, p, error)) {
+    ESP_LOGW(TAG, "%s refused: %s", what, error.c_str());
+    return false;
+  }
+  uint8_t times[7];
+  encode_day_times(p, times);
+  // Like the thermostat: all the times first, then all the values.
+  for (uint8_t d = 0; d < 7; d++)
+    if (mask & (1 << d))
+      this->write_register_((dhw ? REG_DHW_TIMES_MON : REG_HEATING_TIMES_MON) + d,
+                            std::vector<uint8_t>(times, times + 7));
+  for (uint8_t d = 0; d < 7; d++) {
+    if (!(mask & (1 << d)))
+      continue;
+    if (dhw) {
+      uint8_t states[7];
+      encode_dhw_states(p, states);
+      this->write_register_(REG_DHW_STATES_MON + d, std::vector<uint8_t>(states, states + 7));
+    } else {
+      uint8_t temps[14];
+      encode_heating_temps(p, temps);
+      this->write_register_(REG_HEATING_TEMPS_MON + d, std::vector<uint8_t>(temps, temps + 14));
+    }
+  }
+  this->commit_();
+  ESP_LOGI(TAG, "%s queued: days mask %02X, %s", what, mask, format_day(p, dhw).c_str());
+  return true;
+}
+
+bool ExacontrolComponent::set_heating_program(const std::string &days, const std::string &program) {
+  return this->set_program_(false, days, program);
+}
+
+bool ExacontrolComponent::set_dhw_enabled(bool on) {
+  if (!this->can_transmit_("set_dhw_enabled"))
+    return false;
+  this->write_register_(REG_DHW_ENABLE, {uint8_t(on ? 1 : 0)});
+  this->commit_();
+  return true;
+}
+
+bool ExacontrolComponent::set_dhw_program_enabled(bool on) {
+  if (!this->can_transmit_("set_dhw_program_enabled"))
+    return false;
+  this->write_register_(REG_DHW_PROGRAM_ENABLE, {uint8_t(on ? 1 : 0)});
+  this->commit_();
+  return true;
+}
+
+bool ExacontrolComponent::set_dhw_setpoint(float temperature) {
+  if (!this->can_transmit_("set_dhw_setpoint"))
+    return false;
+  // Limits stored in the receiver (38 and 60 C here), or the manual's range.
+  const float lo = this->get_temperature(REG_DHW_MIN).value_or(38.0f);
+  const float hi = this->get_temperature(REG_DHW_MAX).value_or(60.0f);
+  if (std::isnan(temperature) || temperature < lo || temperature > hi) {
+    ESP_LOGW(TAG, "set_dhw_setpoint refused: %.1f C out of range %.0f..%.0f", temperature, lo, hi);
+    return false;
+  }
+  this->write_temp_(REG_DHW_SETPOINT, temperature);
+  this->commit_();
+  return true;
+}
+
+bool ExacontrolComponent::set_dhw_program(const std::string &days, const std::string &program) {
+  return this->set_program_(true, days, program);
+}
+
+bool ExacontrolComponent::set_vacation(const std::string &start, const std::string &end, float temperature) {
+  if (!this->can_transmit_("set_vacation"))
+    return false;
+  uint32_t s, e;
+  if (!parse_datetime_text(start, s) || !parse_datetime_text(end, e)) {
+    ESP_LOGW(TAG, "set_vacation refused: dates must look like 2026-12-24 18:00");
+    return false;
+  }
+  if (e <= s) {
+    ESP_LOGW(TAG, "set_vacation refused: the end is not after the start");
+    return false;
+  }
+  if (std::isnan(temperature) || temperature < 5.0f || temperature > 30.0f) {
+    ESP_LOGW(TAG, "set_vacation refused: %.1f C out of range 5..30", temperature);
+    return false;
+  }
+  // Order captured from the thermostat: start, enable, 0x56, end, temperature.
+  this->enqueue_(make_write_minutes(this->network_id_, this->thermostat_addr_, this->receiver_addr_,
+                                    REG_VACATION_START, s),
+                 Await::ACK, REG_VACATION_START);
+  this->write_register_(REG_VACATION_ENABLE, {1});
+  this->write_register_(REG_VACATION_FLAG_56, {1});
+  this->enqueue_(make_write_minutes(this->network_id_, this->thermostat_addr_, this->receiver_addr_,
+                                    REG_VACATION_END, e),
+                 Await::ACK, REG_VACATION_END);
+  this->write_temp_(REG_VACATION_TEMP, temperature);
+  ESP_LOGI(TAG, "Absence %s -> %s at %.1f C queued", format_minutes_2009(s).c_str(),
+           format_minutes_2009(e).c_str(), temperature);
+  return true;
+}
+
+bool ExacontrolComponent::cancel_vacation() {
+  if (!this->can_transmit_("cancel_vacation"))
+    return false;
+  this->write_register_(REG_VACATION_ENABLE, {0});
+  return true;
+}
+
+bool ExacontrolComponent::set_boiler_datetime(uint16_t year, uint8_t month, uint8_t day, uint8_t hour,
+                                              uint8_t minute, uint8_t second) {
+  if (!this->can_transmit_("set_boiler_datetime"))
+    return false;
+  if (year < 2009 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 ||
+      second > 59) {
+    ESP_LOGW(TAG, "set_boiler_datetime refused: bad date");
+    return false;
+  }
+  // The receiver's answer to this frame is not known yet: send it once, then read the clock.
+  this->enqueue_(make_datetime_write(this->network_id_, this->thermostat_addr_, this->receiver_addr_, year, month,
+                                     day, hour, minute, second),
+                 Await::NOTHING, 0);
+  this->enqueue_(make_datetime_request(this->network_id_, this->thermostat_addr_, this->receiver_addr_),
+                 Await::DATETIME, 0);
+  return true;
+}
+
+bool ExacontrolComponent::read_register(uint16_t reg) {
+  if (!this->can_transmit_("read_register"))
+    return false;
+  this->enqueue_(make_read_request(this->network_id_, this->thermostat_addr_, this->receiver_addr_, reg), Await::READ,
+                 reg);
+  return true;
+}
+
+bool ExacontrolComponent::read_settings() {
+  if (!this->can_transmit_("read_settings"))
+    return false;
+  static const uint16_t REGS[] = {REG_HEATING_PROGRAM_ENABLE, REG_HEATING_ENABLE,  REG_CONSTANT_SETPOINT,
+                                  REG_OVERRIDE_ACTIVE,        REG_SETPOINT,        REG_SETPOINT_UNTIL,
+                                  REG_DHW_SETPOINT,           REG_DHW_ENABLE,      REG_DHW_PROGRAM_ENABLE,
+                                  REG_VACATION_ENABLE,        REG_VACATION_START,  REG_VACATION_END,
+                                  REG_VACATION_TEMP,          REG_DHW_MIN,         REG_DHW_MAX};
+  for (uint16_t reg : REGS)
+    this->read_register(reg);
   return true;
 }
 

@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -238,6 +239,453 @@ inline Frame make_datetime_request(uint32_t network, uint8_t src, uint8_t dst) {
   return f;
 }
 
+// ---------------------------------------------------------------- register map
+// Numbers and types are those of the wired Exacontrol E7 C (ebusd-configuration), see
+// docs/protocole.md. Widths are the value sizes in bytes.
+
+static const uint16_t REG_HEATING_PROGRAM_ENABLE = 0x0002;  // u8, heating > programme ON/OFF
+static const uint16_t REG_HEATING_ENABLE = 0x0003;          // u8, heating ON/OFF
+static const uint16_t REG_HEATING_TIMES_MON = 0x0005;       // TTM x7, 0x05..0x0B = Monday..Sunday
+static const uint16_t REG_HEATING_TEMPS_MON = 0x000C;       // temp x7, 0x0C..0x12 = Monday..Sunday
+static const uint16_t REG_CONSTANT_SETPOINT = 0x0022;       // temp, used when the programme is OFF
+static const uint16_t REG_DHW_SETPOINT = 0x0040;            // temp, hot water setpoint
+static const uint16_t REG_DHW_ENABLE = 0x0041;              // u8
+static const uint16_t REG_DHW_PROGRAM_ENABLE = 0x0042;      // u8
+static const uint16_t REG_DHW_TIMES_MON = 0x0043;           // TTM x7, 0x43..0x49
+static const uint16_t REG_DHW_STATES_MON = 0x004A;          // on/off x7, 0x4A..0x50
+static const uint16_t REG_VACATION_ENABLE = 0x0054;         // u8
+static const uint16_t REG_VACATION_START = 0x0055;          // DTM
+static const uint16_t REG_VACATION_FLAG_56 = 0x0056;        // u8, sent as 01 with every absence
+static const uint16_t REG_VACATION_END = 0x0057;            // DTM
+static const uint16_t REG_VACATION_TEMP = 0x0058;           // temp
+static const uint16_t REG_HEAT_CURVE = 0x005C;              // /100
+static const uint16_t REG_DHW_MIN = 0x005D;                 // temp
+static const uint16_t REG_DHW_MAX = 0x005E;                 // temp
+
+static const uint8_t CMD_DATETIME_WRITE = 0x00;  // B516 00: set the receiver clock
+
+// Registers kept by the component (value as last written or acknowledged), and whether they
+// survive a reboot (configuration) or not (live values).
+struct RegisterInfo {
+  uint16_t reg;
+  uint8_t width;
+  bool persistent;
+};
+
+static const RegisterInfo TRACKED_REGISTERS[] = {
+    {0x0002, 1, true},  {0x0003, 1, true},  {0x0005, 7, true},  {0x0006, 7, true},  {0x0007, 7, true},
+    {0x0008, 7, true},  {0x0009, 7, true},  {0x000A, 7, true},  {0x000B, 7, true},  {0x000C, 14, true},
+    {0x000D, 14, true}, {0x000E, 14, true}, {0x000F, 14, true}, {0x0010, 14, true}, {0x0011, 14, true},
+    {0x0012, 14, true}, {0x0022, 2, true},  {0x0023, 1, false}, {0x0024, 2, false}, {0x0025, 4, false},
+    {0x0040, 2, true},  {0x0041, 1, true},  {0x0042, 1, true},  {0x0043, 7, true},  {0x0044, 7, true},
+    {0x0045, 7, true},  {0x0046, 7, true},  {0x0047, 7, true},  {0x0048, 7, true},  {0x0049, 7, true},
+    {0x004A, 7, true},  {0x004B, 7, true},  {0x004C, 7, true},  {0x004D, 7, true},  {0x004E, 7, true},
+    {0x004F, 7, true},  {0x0050, 7, true},  {0x0054, 1, true},  {0x0055, 4, true},  {0x0056, 1, true},
+    {0x0057, 4, true},  {0x0058, 2, true},  {0x005D, 2, true},  {0x005E, 2, true},
+};
+static const size_t TRACKED_COUNT = sizeof(TRACKED_REGISTERS) / sizeof(TRACKED_REGISTERS[0]);
+static const size_t MAX_REGISTER_WIDTH = 14;
+
+inline int tracked_index(uint16_t reg) {
+  for (size_t i = 0; i < TRACKED_COUNT; i++)
+    if (TRACKED_REGISTERS[i].reg == reg)
+      return int(i);
+  return -1;
+}
+
+// Value width of a register, 0 when unknown.
+inline uint8_t register_width(uint16_t reg) {
+  const int i = tracked_index(reg);
+  return i < 0 ? 0 : TRACKED_REGISTERS[i].width;
+}
+
+// Register values seen on the radio. Plain data (no pointers) so it can be saved to flash as is.
+struct RegisterStore {
+  uint8_t len[TRACKED_COUNT];
+  uint8_t value[TRACKED_COUNT][MAX_REGISTER_WIDTH];
+
+  void clear() {
+    for (size_t i = 0; i < TRACKED_COUNT; i++)
+      len[i] = 0;
+  }
+  // Returns true when the stored value changed.
+  bool set(uint16_t reg, const uint8_t *v, size_t n) {
+    const int i = tracked_index(reg);
+    if (i < 0 || n == 0)
+      return false;
+    if (n > MAX_REGISTER_WIDTH)
+      n = MAX_REGISTER_WIDTH;
+    bool same = len[i] == n;
+    for (size_t k = 0; same && k < n; k++)
+      same = value[i][k] == v[k];
+    if (same)
+      return false;
+    len[i] = uint8_t(n);
+    for (size_t k = 0; k < n; k++)
+      value[i][k] = v[k];
+    return true;
+  }
+  bool has(uint16_t reg, size_t min_len = 1) const {
+    const int i = tracked_index(reg);
+    return i >= 0 && len[i] >= min_len;
+  }
+  const uint8_t *get(uint16_t reg) const {
+    const int i = tracked_index(reg);
+    return (i >= 0 && len[i] > 0) ? value[i] : nullptr;
+  }
+  // Forget the live values (not persistent), after loading from flash.
+  void clear_volatile() {
+    for (size_t i = 0; i < TRACKED_COUNT; i++)
+      if (!TRACKED_REGISTERS[i].persistent)
+        len[i] = 0;
+  }
+};
+
+// ---------------------------------------------------------------- day programmes
+// A day holds up to 7 slots starting at 00:00. On the radio: 7 switch times (TTM, 10 minute
+// steps) and 7 values. Slot 0 runs from 00:00 with value[0]; at time[j] the value becomes
+// value[j + 1]. Unused times repeat the last switch time (shown "--:--" on the thermostat) and
+// unused values repeat the last value. Heating values are temperatures, hot water values on/off.
+
+static const uint8_t TTM_END_OF_DAY = 144;  // 24:00
+static const size_t SLOTS_PER_DAY = 7;
+
+struct DayProgram {
+  uint8_t count{0};                  // number of slots, 1..7
+  uint16_t start[SLOTS_PER_DAY]{};   // minutes since 00:00, start[0] = 0
+  float value[SLOTS_PER_DAY]{};      // temperature, or 0/1 for hot water
+};
+
+inline DayProgram decode_day(const uint8_t *times, const float *values) {
+  DayProgram p;
+  p.count = 1;
+  p.start[0] = 0;
+  p.value[0] = values[0];
+  int prev = -1;
+  for (size_t j = 0; j + 1 < SLOTS_PER_DAY; j++) {
+    const int t = times[j];
+    if (t != prev && t > 0 && t < TTM_END_OF_DAY) {
+      p.start[p.count] = uint16_t(t * 10);
+      p.value[p.count] = values[j + 1];
+      p.count++;
+    }
+    prev = t;
+  }
+  return p;
+}
+
+inline DayProgram decode_heating_day(const uint8_t *times7, const uint8_t *temps14) {
+  float v[SLOTS_PER_DAY];
+  for (size_t j = 0; j < SLOTS_PER_DAY; j++)
+    v[j] = decode_temp(temps14[2 * j], temps14[2 * j + 1]);
+  return decode_day(times7, v);
+}
+
+inline DayProgram decode_dhw_day(const uint8_t *times7, const uint8_t *states7) {
+  float v[SLOTS_PER_DAY];
+  for (size_t j = 0; j < SLOTS_PER_DAY; j++)
+    v[j] = states7[j] ? 1.0f : 0.0f;
+  return decode_day(times7, v);
+}
+
+// Radio form of a day: times padded with the last switch time, values with the last value.
+// A single slot day uses 24:00 as switch time (assumption, not observed).
+inline void encode_day_times(const DayProgram &p, uint8_t *times7) {
+  const size_t k = p.count > 0 ? p.count - 1 : 0;  // number of switch times
+  for (size_t j = 0; j < SLOTS_PER_DAY; j++) {
+    if (j < k)
+      times7[j] = uint8_t(p.start[j + 1] / 10);
+    else
+      times7[j] = k > 0 ? uint8_t(p.start[k] / 10) : TTM_END_OF_DAY;
+  }
+}
+
+inline void encode_heating_temps(const DayProgram &p, uint8_t *temps14) {
+  for (size_t j = 0; j < SLOTS_PER_DAY; j++) {
+    const float t = p.value[j < p.count ? j : p.count - 1];
+    encode_temp(t, temps14[2 * j], temps14[2 * j + 1]);
+  }
+}
+
+inline void encode_dhw_states(const DayProgram &p, uint8_t *states7) {
+  for (size_t j = 0; j < SLOTS_PER_DAY; j++)
+    states7[j] = p.value[j < p.count ? j : p.count - 1] != 0.0f ? 1 : 0;
+}
+
+inline std::string format_temp_short(float t) {
+  char buf[16];
+  const int tenths = int(t * 10.0f + (t < 0 ? -0.5f : 0.5f));
+  if (tenths % 10 == 0)
+    snprintf(buf, sizeof(buf), "%d", tenths / 10);
+  else
+    snprintf(buf, sizeof(buf), "%.1f", tenths / 10.0f);
+  return buf;
+}
+
+// "00:00 17° · 07:50 19° · 22:30 17°" (heating) or "00:00 OFF · 06:00 ON · 22:00 OFF" (hot water).
+// The same text is accepted by parse_day_program().
+inline std::string format_day(const DayProgram &p, bool dhw) {
+  std::string s;
+  for (size_t i = 0; i < p.count; i++) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%s%02u:%02u ", i ? " \xC2\xB7 " : "", unsigned(p.start[i] / 60),
+             unsigned(p.start[i] % 60));
+    s += buf;
+    if (dhw)
+      s += p.value[i] != 0.0f ? "ON" : "OFF";
+    else
+      s += format_temp_short(p.value[i]) + "\xC2\xB0";
+  }
+  return s;
+}
+
+inline std::string lower_ascii(const std::string &in) {
+  std::string s = in;
+  for (auto &c : s)
+    if (c >= 'A' && c <= 'Z')
+      c = char(c - 'A' + 'a');
+  return s;
+}
+
+// Split on anything that is not a letter, digit, ':', '.', '+' or '-' (so "·", "°", ",", ";"
+// and spaces all separate tokens).
+inline std::vector<std::string> tokenize(const std::string &text) {
+  std::vector<std::string> out;
+  std::string cur;
+  for (char ch : text) {
+    const unsigned char c = (unsigned char) ch;
+    const bool keep = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ':' ||
+                      c == '.' || c == '+' || c == '-';
+    if (keep) {
+      cur += ch;
+    } else if (!cur.empty()) {
+      out.push_back(cur);
+      cur.clear();
+    }
+  }
+  if (!cur.empty())
+    out.push_back(cur);
+  return out;
+}
+
+// "7:50", "07:50", "7h50", "7h" -> minutes. -1 if not a time.
+inline int parse_time_token(const std::string &tok) {
+  size_t sep = tok.find(':');
+  if (sep == std::string::npos)
+    sep = tok.find('h');
+  if (sep == std::string::npos || sep == 0 || sep > 2)
+    return -1;
+  int h = 0, m = 0;
+  for (size_t i = 0; i < sep; i++) {
+    if (tok[i] < '0' || tok[i] > '9')
+      return -1;
+    h = h * 10 + (tok[i] - '0');
+  }
+  const std::string rest = tok.substr(sep + 1);
+  if (rest.size() > 2)
+    return -1;
+  for (char c : rest) {
+    if (c < '0' || c > '9')
+      return -1;
+    m = m * 10 + (c - '0');
+  }
+  if (h > 24 || m > 59 || (h == 24 && m != 0))
+    return -1;
+  return h * 60 + m;
+}
+
+inline bool parse_number_token(const std::string &tok, float &out) {
+  if (tok.empty())
+    return false;
+  char *end = nullptr;
+  out = strtof(tok.c_str(), &end);
+  return end != nullptr && *end == '\0';
+}
+
+// Parse "00:00 17, 07:50 19, 22:30 17" (heating, 5..30 °C) or "00:00 off, 06:00 on, 22:00 off"
+// (hot water). Times: 10 minute steps, increasing, the first one 00:00. Up to 7 slots.
+inline bool parse_day_program(const std::string &text, bool dhw, DayProgram &out, std::string &error) {
+  const std::vector<std::string> toks = tokenize(text);
+  out = DayProgram();
+  if (toks.empty() || toks.size() % 2 != 0) {
+    error = "expected pairs \"HH:MM value\"";
+    return false;
+  }
+  if (toks.size() / 2 > SLOTS_PER_DAY) {
+    error = "7 slots at most";
+    return false;
+  }
+  for (size_t i = 0; i < toks.size(); i += 2) {
+    const int t = parse_time_token(toks[i]);
+    if (t < 0) {
+      error = "bad time \"" + toks[i] + "\"";
+      return false;
+    }
+    if (t % 10 != 0) {
+      error = "times must be multiples of 10 minutes: " + toks[i];
+      return false;
+    }
+    if (out.count == 0 && t != 0) {
+      error = "the first slot must start at 00:00";
+      return false;
+    }
+    if (out.count > 0 && (t <= out.start[out.count - 1] || t >= 1440)) {
+      error = "times must increase and stay before 24:00: " + toks[i];
+      return false;
+    }
+    float v;
+    const std::string val = lower_ascii(toks[i + 1]);
+    if (dhw) {
+      if (val == "on" || val == "1" || val == "marche")
+        v = 1.0f;
+      else if (val == "off" || val == "0" || val == "arret")
+        v = 0.0f;
+      else {
+        error = "hot water value must be ON or OFF: " + toks[i + 1];
+        return false;
+      }
+    } else {
+      if (!parse_number_token(val, v) || v < 5.0f || v > 30.0f) {
+        error = "temperature must be 5..30: " + toks[i + 1];
+        return false;
+      }
+    }
+    out.start[out.count] = uint16_t(t);
+    out.value[out.count] = v;
+    out.count++;
+  }
+  return true;
+}
+
+// Days: "lundi", "lun-ven", "1-5", "samedi,dimanche", "tous", "semaine", "weekend".
+// Returns a bit mask, bit 0 = Monday, 0 on error.
+inline int day_index(const std::string &tok) {
+  if (tok.size() == 1 && tok[0] >= '1' && tok[0] <= '7')
+    return tok[0] - '1';
+  static const char *const FR[] = {"lun", "mar", "mer", "jeu", "ven", "sam", "dim"};
+  static const char *const EN[] = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"};
+  if (tok.size() < 3)
+    return -1;
+  const std::string p = tok.substr(0, 3);
+  for (int i = 0; i < 7; i++)
+    if (p == FR[i] || p == EN[i])
+      return i;
+  return -1;
+}
+
+inline uint8_t parse_days(const std::string &text) {
+  uint8_t mask = 0;
+  std::string cur;
+  const std::string s = lower_ascii(text) + ",";
+  for (char c : s) {
+    if (c == ',' || c == ';' || c == ' ') {
+      if (cur.empty())
+        continue;
+      if (cur == "tous" || cur == "all" || cur == "toujours") {
+        mask |= 0x7F;
+      } else if (cur == "semaine" || cur == "weekdays") {
+        mask |= 0x1F;
+      } else if (cur == "weekend" || cur == "week-end") {
+        mask |= 0x60;
+      } else {
+        const size_t dash = cur.find('-');
+        if (dash != std::string::npos) {
+          const int a = day_index(cur.substr(0, dash));
+          const int b = day_index(cur.substr(dash + 1));
+          if (a < 0 || b < 0)
+            return 0;
+          for (int d = a;; d = (d + 1) % 7) {
+            mask |= uint8_t(1 << d);
+            if (d == b)
+              break;
+          }
+        } else {
+          const int d = day_index(cur);
+          if (d < 0)
+            return 0;
+          mask |= uint8_t(1 << d);
+        }
+      }
+      cur.clear();
+    } else {
+      cur += c;
+    }
+  }
+  return mask;
+}
+
+// "2026-12-24 18:00" -> minutes since 2009-01-01. false if malformed.
+inline bool parse_datetime_text(const std::string &text, uint32_t &minutes) {
+  int y, mo, d, h = 0, mi = 0;
+  const int n = sscanf(text.c_str(), "%d-%d-%d %d:%d", &y, &mo, &d, &h, &mi);
+  if (n != 3 && n != 5)
+    return false;
+  if (y < 2009 || y > 2099 || mo < 1 || mo > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59)
+    return false;
+  minutes = minutes_since_2009(y, uint32_t(mo), uint32_t(d), uint32_t(h), uint32_t(mi));
+  return true;
+}
+
+// Monday = 0, as on the radio.
+inline uint8_t weekday_from_civil(int32_t y, uint32_t m, uint32_t d) {
+  const int32_t days = days_from_civil(y, m, d);  // 1970-01-01 was a Thursday
+  return uint8_t(((days % 7) + 7 + 3) % 7);
+}
+
+// ---------------------------------------------------------------- read back (cmd 29)
+// Request (thermostat -> receiver): B509 29, data [29][reg lo][reg hi].
+// Answer (receiver -> thermostat): B509 29, data [reg lo][reg hi][value, MOST significant byte
+// first]; only the first `width` bytes of the value are meaningful.
+
+inline Frame make_read_request(uint32_t network, uint8_t src, uint8_t dst, uint16_t reg) {
+  Frame f;
+  f.network = network;
+  f.src = src;
+  f.dst = dst;
+  f.sb = SB_REGISTER;
+  f.cmd = CMD_SYNC_READ;
+  f.data = {CMD_SYNC_READ, uint8_t(reg & 0xFF), uint8_t(reg >> 8)};
+  return f;
+}
+
+inline bool is_sync_answer(const Frame &f, uint8_t receiver = DEFAULT_RECEIVER_ADDR) {
+  return f.pb == PB_VAILLANT && f.sb == SB_REGISTER && f.cmd == CMD_SYNC_READ && f.src == receiver &&
+         f.data.size() >= 3;
+}
+
+// Value of a sync answer, converted to the usual little endian order. Only registers of
+// width 1 to 4 are decoded (programmes are not complete in these answers).
+inline bool decode_sync_answer(const Frame &f, uint16_t &reg, std::vector<uint8_t> &value_le) {
+  reg = uint16_t(f.data[0]) | (uint16_t(f.data[1]) << 8);
+  const uint8_t w = register_width(reg);
+  if (w == 0 || w > 4 || f.data.size() < size_t(2 + w))
+    return false;
+  value_le.assign(f.data.begin() + 2, f.data.begin() + 2 + w);
+  std::vector<uint8_t> r(value_le.rbegin(), value_le.rend());
+  value_le = r;
+  return true;
+}
+
+// Set the receiver clock: B516 00, data [00][ss][mm][hh][DD][MM][weekday][YY], BCD.
+inline Frame make_datetime_write(uint32_t network, uint8_t src, uint8_t dst, int32_t y, uint32_t mo, uint32_t d,
+                                 uint32_t h, uint32_t mi, uint32_t s) {
+  Frame f;
+  f.network = network;
+  f.src = src;
+  f.dst = dst;
+  f.sb = SB_DATETIME;
+  f.cmd = CMD_DATETIME_WRITE;
+  f.data = {0x00,
+            to_bcd(uint8_t(s)),
+            to_bcd(uint8_t(mi)),
+            to_bcd(uint8_t(h)),
+            to_bcd(uint8_t(d)),
+            to_bcd(uint8_t(mo)),
+            weekday_from_civil(y, mo, d),
+            to_bcd(uint8_t(y % 100))};
+  return f;
+}
+
 // ---------------------------------------------------------------- text
 
 inline std::string hex(const std::vector<uint8_t> &v) {
@@ -255,21 +703,47 @@ inline std::string describe_value(uint16_t reg, const uint8_t *v, size_t n) {
   switch (reg) {
     case REG_SETPOINT:
     case REG_ROOM_TEMP:
+    case REG_CONSTANT_SETPOINT:
+    case REG_DHW_SETPOINT:
+    case REG_VACATION_TEMP:
+    case REG_DHW_MIN:
+    case REG_DHW_MAX:
       if (n >= 2) {
         snprintf(buf, sizeof(buf), "%.2f C", decode_temp(v[0], v[1]));
         return buf;
       }
       break;
     case REG_SETPOINT_UNTIL:
+    case REG_VACATION_START:
+    case REG_VACATION_END:
       if (n >= 4)
         return format_minutes_2009(read_u32_le(v));
       break;
     case REG_OVERRIDE_ACTIVE:
-      if (n >= 1)
+    case REG_HEATING_ENABLE:
+    case REG_HEATING_PROGRAM_ENABLE:
+    case REG_DHW_ENABLE:
+    case REG_DHW_PROGRAM_ENABLE:
+    case REG_VACATION_ENABLE:
+      if (n == 1)
         return v[0] ? "on" : "off";
       break;
     default:
       break;
+  }
+  if (reg >= REG_HEATING_TIMES_MON && reg < REG_HEATING_TIMES_MON + 7 && n >= 7) {
+    std::string s;
+    for (size_t j = 0; j < 7; j++) {
+      snprintf(buf, sizeof(buf), "%s%02u:%02u", j ? " " : "", unsigned(v[j] * 10 / 60), unsigned(v[j] * 10 % 60));
+      s += buf;
+    }
+    return s;
+  }
+  if (reg >= REG_HEATING_TEMPS_MON && reg < REG_HEATING_TEMPS_MON + 7 && n >= 14) {
+    std::string s;
+    for (size_t j = 0; j < 7; j++)
+      s += (j ? " " : "") + format_temp_short(decode_temp(v[2 * j], v[2 * j + 1]));
+    return s;
   }
   return hex(std::vector<uint8_t>(v, v + n));
 }
@@ -286,7 +760,35 @@ inline const char *register_name(uint16_t reg) {
       return "reg_0038";
     case REG_ROOM_TEMP:
       return "room_temperature";
+    case REG_HEATING_PROGRAM_ENABLE:
+      return "heating_program_enable";
+    case REG_HEATING_ENABLE:
+      return "heating_enable";
+    case REG_CONSTANT_SETPOINT:
+      return "constant_setpoint";
+    case REG_DHW_SETPOINT:
+      return "dhw_setpoint";
+    case REG_DHW_ENABLE:
+      return "dhw_enable";
+    case REG_DHW_PROGRAM_ENABLE:
+      return "dhw_program_enable";
+    case REG_VACATION_ENABLE:
+      return "vacation_enable";
+    case REG_VACATION_START:
+      return "vacation_start";
+    case REG_VACATION_END:
+      return "vacation_end";
+    case REG_VACATION_TEMP:
+      return "vacation_temperature";
     default:
+      if (reg >= REG_HEATING_TIMES_MON && reg < REG_HEATING_TIMES_MON + 7)
+        return "heating_times";
+      if (reg >= REG_HEATING_TEMPS_MON && reg < REG_HEATING_TEMPS_MON + 7)
+        return "heating_temps";
+      if (reg >= REG_DHW_TIMES_MON && reg < REG_DHW_TIMES_MON + 7)
+        return "dhw_times";
+      if (reg >= REG_DHW_STATES_MON && reg < REG_DHW_STATES_MON + 7)
+        return "dhw_states";
       return "register";
   }
 }
@@ -304,6 +806,20 @@ inline std::string describe(const Frame &f) {
     const size_t n = f.data.size() >= 3 ? f.data.size() - 3 : 0;
     snprintf(buf, sizeof(buf), "%02X->%02X ack %s (0x%04X) = %s, status %02X", f.src, f.dst, register_name(reg), reg,
              describe_value(reg, f.data.data() + 2, n).c_str(), f.data.back());
+    return buf;
+  }
+  if (is_sync_answer(f)) {
+    uint16_t reg;
+    std::vector<uint8_t> v;
+    if (decode_sync_answer(f, reg, v)) {
+      snprintf(buf, sizeof(buf), "%02X->%02X read answer %s (0x%04X) = %s", f.src, f.dst, register_name(reg), reg,
+               describe_value(reg, v.data(), v.size()).c_str());
+      return buf;
+    }
+  }
+  if (f.pb == PB_VAILLANT && f.sb == SB_DATETIME && f.cmd == CMD_DATETIME_WRITE && f.data.size() >= 8) {
+    snprintf(buf, sizeof(buf), "%02X->%02X set date/time 20%02u-%02u-%02u %02u:%02u:%02u", f.src, f.dst,
+             bcd(f.data[7]), bcd(f.data[5]), bcd(f.data[4]), bcd(f.data[3]), bcd(f.data[2]), bcd(f.data[1]));
     return buf;
   }
   if (f.pb == PB_VAILLANT && f.sb == SB_REGISTER && f.cmd == CMD_SYNC_READ) {
