@@ -113,7 +113,9 @@ Les 8 octets suivants : `TT 00 00 00 XX 00 00 00`.
   17 °C) et revient à `89` à 07:50 (confort, 19 °C). La nuit précédente : `80` en éco, `A0` en
   confort. L'écart vaut toujours 0x20 = 32, soit 2 °C en 1/16 °C, exactement l'écart entre les
   deux consignes. *Hypothèse* : octet bas d'une valeur liée à la consigne en cours du récepteur,
-  plus un décalage qui change à chaque modification de réglage.
+  plus un décalage qui change à chaque modification de réglage. Confirmé le 09/12 : passage de
+  `69` à `89` entre 07:54 et 08:04, alors que le programme du mercredi bascule à 8h00 (contre
+  7h50 le lundi et le mardi). L'octet suit donc la plage appliquée par le récepteur.
 - Pendant 27 heures sans manipulation, le thermostat n'a envoyé que la demande d'heure et la
   température ambiante : aucune consigne aux changements de plage. C'est le récepteur qui
   applique le programme.
