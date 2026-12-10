@@ -362,3 +362,7 @@ Premier montage en écoute (ESP32 DevKit + module CC1101 868 MHz, composant ESPH
 - **Cohabitation radio (hypothèse à confirmer)** : la clé RTL-SDR, posée à côté de l'ESP32, a
   cessé de capter le thermostat dès qu'il a été remis à sa place, sans erreur dans rtl_433.
   Le CC1101 en réception rayonne faiblement près de 868 MHz ; à vérifier en éloignant l'ESP32.
+- **Programme OFF/ON et température constante (10/12)** : séquence captée `0x02 = 00`, `0x22`
+  (18,5 puis 19,0 °C, une écriture par appui), `0x02 = 01`, chacune acquittée. Aucune écriture
+  `0x38` ni `0x24` n'a été vue : le récepteur applique seul la température constante, comme le
+  programme. Octet `XX` de la réponse horaire à 18:32 : `4D` (température extérieure `0D` = 13 °C).
