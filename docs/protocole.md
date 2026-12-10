@@ -221,13 +221,13 @@ Colonne « Observé » : valeurs relevées le 07/12/2026 (relectures complètes 
 
 | Reg. | Nom ebusd (E7 C) | Observé | Confirmé |
 |---|---|---|---|
-| 0x02 | HeatingScheduleEnable (Chauffage > Programme) | `01` | nom seul |
+| 0x02 | HeatingScheduleEnable (Chauffage > Programme) | `01` ON / `00` OFF | oui (10/12, capté par l'ESP32) |
 | 0x03 | HeatingEnable (chauffage ON) | `00` OFF / `01` ON | oui (07/12 17:56) |
 | 0x04 | ? | `00` | non |
 | 0x05 à 0x0B | Monday..SundayHeatingTime (TTM ×7) | `2F 87 87…` = 7h50, 22h30 | oui (écran) |
 | 0x0C à 0x12 | Monday..SundayHeatingTemp (temp ×7) | 17, 19, 17… °C | oui (écran) |
 | 0x13 à 0x21 | absent de ebusd | programme **rafraîchissement** (horaires 0x14 à 0x1A, marche/arrêt 0x1B à 0x21) | oui : identique au réglage usine de la notice |
-| 0x22 | HeatingTempSet : température constante quand le programme chauffage est OFF (notice §7.7) | 19,0 °C | nom seul |
+| 0x22 | HeatingTempSet : température constante quand le programme chauffage est OFF (notice §7.7) | 19,0 °C | oui (10/12 : réglée sur le thermostat programme OFF) |
 | 0x23 | HeatingOverrideEnable | `01`/`00` | oui |
 | 0x24 | HeatingOverrideTemp | 20,0 °C | oui |
 | 0x25 | HeatingOverrideEndTime (DTM) | 07/12 14:00 | oui |
