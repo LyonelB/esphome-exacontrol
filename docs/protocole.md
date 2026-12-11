@@ -366,3 +366,7 @@ Premier montage en écoute (ESP32 DevKit + module CC1101 868 MHz, composant ESPH
   (18,5 puis 19,0 °C, une écriture par appui), `0x02 = 01`, chacune acquittée. Aucune écriture
   `0x38` ni `0x24` n'a été vue : le récepteur applique seul la température constante, comme le
   programme. Octet `XX` de la réponse horaire à 18:32 : `4D` (température extérieure `0D` = 13 °C).
+- **Envoi anticipé de la température (hypothèse, 11/12)** : à deux reprises (08:17 et 12:46), le
+  thermostat a envoyé avant la fin de son cycle de 10 minutes, puis a repris un cycle de 10
+  minutes à partir de cet envoi. Les deux fois, la température ambiante avait monté d'environ
+  0,3 °C depuis l'envoi précédent. Le thermostat enverrait donc dès un écart d'environ 0,3 °C.
