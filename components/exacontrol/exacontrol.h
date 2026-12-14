@@ -61,6 +61,7 @@ class ExacontrolComponent : public Component, public cc1101::CC1101Listener {
   void set_setpoint_until_text_sensor(text_sensor::TextSensor *s) { this->setpoint_until_sensor_ = s; }
   void set_boiler_time_text_sensor(text_sensor::TextSensor *s) { this->boiler_time_sensor_ = s; }
   void set_last_frame_text_sensor(text_sensor::TextSensor *s) { this->last_frame_sensor_ = s; }
+  void set_raw_frame_text_sensor(text_sensor::TextSensor *s) { this->raw_frame_sensor_ = s; }
   void set_heating_program_text_sensor(uint8_t day, text_sensor::TextSensor *s) {
     if (day < 7)
       this->heating_program_sensor_[day] = s;
@@ -209,6 +210,7 @@ class ExacontrolComponent : public Component, public cc1101::CC1101Listener {
   text_sensor::TextSensor *setpoint_until_sensor_{nullptr};
   text_sensor::TextSensor *boiler_time_sensor_{nullptr};
   text_sensor::TextSensor *last_frame_sensor_{nullptr};
+  text_sensor::TextSensor *raw_frame_sensor_{nullptr};
   text_sensor::TextSensor *heating_program_sensor_[7]{};
   text_sensor::TextSensor *dhw_program_sensor_[7]{};
   text_sensor::TextSensor *vacation_start_sensor_{nullptr};

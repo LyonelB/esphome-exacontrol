@@ -101,6 +101,8 @@ text_sensor:
       name: Heure chaudière
     last_frame:
       name: Dernière trame
+    raw_frame:
+      name: Trame brute
     # Day programmes, as sent by the thermostat when they are edited (kept across reboots).
     heating_program:
       monday:

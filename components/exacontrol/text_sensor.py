@@ -8,6 +8,7 @@ from . import CONF_EXACONTROL_ID, ExacontrolComponent
 CONF_SETPOINT_UNTIL = "setpoint_until"
 CONF_BOILER_TIME = "boiler_time"
 CONF_LAST_FRAME = "last_frame"
+CONF_RAW_FRAME = "raw_frame"
 CONF_HEATING_PROGRAM = "heating_program"
 CONF_DHW_PROGRAM = "dhw_program"
 CONF_VACATION_START = "vacation_start"
@@ -28,6 +29,11 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_LAST_FRAME): text_sensor.text_sensor_schema(
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        ),
+        # Every received packet in hex with its level, "<bytes> | -68 dBm".
+        cv.Optional(CONF_RAW_FRAME): text_sensor.text_sensor_schema(
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+            icon="mdi:code-brackets",
         ),
         # Day programmes, as "00:00 17° · 07:50 19° · 22:30 17°".
         cv.Optional(CONF_HEATING_PROGRAM): PROGRAM_SCHEMA,
@@ -53,6 +59,10 @@ async def to_code(config):
     if conf := config.get(CONF_BOILER_TIME):
         cg.add(
             parent.set_boiler_time_text_sensor(await text_sensor.new_text_sensor(conf))
+        )
+    if conf := config.get(CONF_RAW_FRAME):
+        cg.add(
+            parent.set_raw_frame_text_sensor(await text_sensor.new_text_sensor(conf))
         )
     if conf := config.get(CONF_LAST_FRAME):
         cg.add(

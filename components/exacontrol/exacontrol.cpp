@@ -74,6 +74,15 @@ void ExacontrolComponent::loop() {
 // ------------------------------------------------------------------ reception
 
 void ExacontrolComponent::on_packet(const std::vector<uint8_t> &packet, float freq_offset, float rssi, uint8_t lqi) {
+#ifdef USE_TEXT_SENSOR
+  // Every packet as received (CRC already checked by the radio), so Home Assistant keeps the
+  // complete bytes in its history, including those not decoded yet.
+  if (this->raw_frame_sensor_ != nullptr) {
+    char tail[24];
+    snprintf(tail, sizeof(tail), " | %.0f dBm", rssi);
+    this->raw_frame_sensor_->publish_state(hex(packet) + tail);
+  }
+#endif
   Frame f;
   if (!parse_frame(packet, f)) {
     ESP_LOGD(TAG, "Unknown packet (%u bytes, rssi %.0f dBm): %s", (unsigned) packet.size(), rssi,
@@ -476,8 +485,8 @@ bool ExacontrolComponent::set_heating_enabled(bool on) {
 bool ExacontrolComponent::set_heating_program_enabled(bool on) {
   if (!this->can_transmit_("set_heating_program_enabled"))
     return false;
+  // Captured 10/12: the thermostat sends no 0x38 after this one.
   this->write_register_(REG_HEATING_PROGRAM_ENABLE, {uint8_t(on ? 1 : 0)});
-  this->commit_();
   return true;
 }
 
@@ -488,8 +497,8 @@ bool ExacontrolComponent::set_constant_setpoint(float temperature) {
     ESP_LOGW(TAG, "set_constant_setpoint refused: %.1f C out of range 5..30", temperature);
     return false;
   }
+  // Captured 10/12: no 0x38 after the constant temperature either.
   this->write_temp_(REG_CONSTANT_SETPOINT, temperature);
-  this->commit_();
   return true;
 }
 
