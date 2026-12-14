@@ -211,6 +211,8 @@ class ExacontrolComponent : public Component, public cc1101::CC1101Listener {
   text_sensor::TextSensor *boiler_time_sensor_{nullptr};
   text_sensor::TextSensor *last_frame_sensor_{nullptr};
   text_sensor::TextSensor *raw_frame_sensor_{nullptr};
+  std::deque<std::string> raw_queue_;
+  uint32_t last_raw_publish_ms_{0};
   text_sensor::TextSensor *heating_program_sensor_[7]{};
   text_sensor::TextSensor *dhw_program_sensor_[7]{};
   text_sensor::TextSensor *vacation_start_sensor_{nullptr};

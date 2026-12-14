@@ -18,6 +18,8 @@ static const uint8_t MAX_TRIES = 4;
 // Flash: register values are saved this long after the last change (fewer writes).
 static const uint32_t SAVE_DELAY_MS = 30 * 1000;
 static const uint32_t STORE_VERSION = 1;
+// Longer than the ESPHome API batch window (100 ms by default).
+static const uint32_t RAW_PUBLISH_SPACING_MS = 250;
 
 void ExacontrolComponent::setup() {
   if (this->radio_ == nullptr) {
@@ -68,6 +70,13 @@ void ExacontrolComponent::loop() {
       this->receiver_link_sensor_->publish_state(this->receiver_link_ok());
 #endif
   }
+#ifdef USE_TEXT_SENSOR
+  if (!this->raw_queue_.empty() && now - this->last_raw_publish_ms_ >= RAW_PUBLISH_SPACING_MS) {
+    this->last_raw_publish_ms_ = now;
+    this->raw_frame_sensor_->publish_state(this->raw_queue_.front());
+    this->raw_queue_.pop_front();
+  }
+#endif
   this->process_queue_();
 }
 
@@ -77,10 +86,13 @@ void ExacontrolComponent::on_packet(const std::vector<uint8_t> &packet, float fr
 #ifdef USE_TEXT_SENSOR
   // Every packet as received (CRC already checked by the radio), so Home Assistant keeps the
   // complete bytes in its history, including those not decoded yet.
-  if (this->raw_frame_sensor_ != nullptr) {
+  // The ESPHome API keeps only the last state of an entity within a short batch window, and
+  // the frames of one exchange arrive a few milliseconds apart: they are queued and published
+  // one by one (see loop()).
+  if (this->raw_frame_sensor_ != nullptr && this->raw_queue_.size() < 16) {
     char tail[24];
     snprintf(tail, sizeof(tail), " | %.0f dBm", rssi);
-    this->raw_frame_sensor_->publish_state(hex(packet) + tail);
+    this->raw_queue_.push_back(hex(packet) + tail);
   }
 #endif
   Frame f;
