@@ -90,8 +90,10 @@ void ExacontrolComponent::on_packet(const std::vector<uint8_t> &packet, float fr
   // the frames of one exchange arrive a few milliseconds apart: they are queued and published
   // one by one (see loop()).
   if (this->raw_frame_sensor_ != nullptr && this->raw_queue_.size() < 16) {
-    char tail[24];
-    snprintf(tail, sizeof(tail), " | %.0f dBm", rssi);
+    // Level and frequency offset (the offset of the receiver's frames tells how far to move
+    // `frequency` before transmitting).
+    char tail[40];
+    snprintf(tail, sizeof(tail), " | %.0f dBm | %+.0f kHz", rssi, freq_offset / 1000.0f);
     this->raw_queue_.push_back(hex(packet) + tail);
   }
 #endif
@@ -404,6 +406,16 @@ void ExacontrolComponent::process_queue_() {
   const cc1101::CC1101Error err = this->radio_->transmit_packet(payload);
   if (err != cc1101::CC1101Error::NONE)
     ESP_LOGW(TAG, "Transmit error %d", (int) err);
+#ifdef USE_TEXT_SENSOR
+  // Our own frames go into the raw history too, so a test can be read back in Home Assistant:
+  // "TX" line, then the receiver's answer (or nothing).
+  if (this->raw_frame_sensor_ != nullptr && this->raw_queue_.size() < 16) {
+    char head[32];
+    snprintf(head, sizeof(head), "TX %u/%u | ", p.tries + 1, MAX_TRIES);
+    this->raw_queue_.push_back(head + hex(payload) +
+                               (err == cc1101::CC1101Error::NONE ? std::string() : " | erreur " + std::to_string((int) err)));
+  }
+#endif
   if (p.await == Await::NOTHING) {
     this->queue_.pop_front();
     return;

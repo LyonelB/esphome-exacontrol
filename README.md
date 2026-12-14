@@ -69,6 +69,7 @@ Partez de [`examples/exacontrol-listen.yaml`](examples/exacontrol-listen.yaml).
 | text_sensor | `setpoint_until` | fin de validité de la consigne |
 | text_sensor | `boiler_time` | heure de la chaudière |
 | text_sensor | `last_frame` | dernière trame décodée (diagnostic) |
+| text_sensor | `raw_frame` | chaque trame en hexadécimal, avec niveau et décalage de fréquence ; les trames émises par l'ESP32 commencent par `TX` |
 | sensor | `outdoor_temperature` | température extérieure (degrés entiers, relayée par le récepteur) |
 | sensor | `constant_setpoint` | température constante (programme OFF) |
 | sensor | `dhw_setpoint` | consigne eau chaude |
@@ -84,6 +85,14 @@ Les réglages (programmes, eau chaude, absence…) ne passent sur la radio que l
 modifie sur le thermostat. Le composant les garde en mémoire flash : ils restent affichés après
 un redémarrage de l'ESP32. Pour les obtenir une première fois, faites défiler chaque jour du
 programme sur le thermostat en validant avec OK.
+
+### Premiers essais d'émission
+
+[`examples/exacontrol-test-emission.yaml`](examples/exacontrol-test-emission.yaml) garde le
+thermostat d'origine en place et n'émet que sur appui d'un bouton dans Home Assistant :
+demande de l'heure (aucune écriture), puis modification temporaire courte et annulation.
+Avant d'émettre, recentrez `frequency` avec le décalage affiché par `raw_frame` sur les trames
+du récepteur.
 
 ### Émulation (expérimental)
 

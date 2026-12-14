@@ -1,0 +1,85 @@
+# Exacontrol: first transmission tests (EXPERIMENTAL).
+# The real thermostat stays in place, batteries in. Nothing is sent automatically: every
+# transmission comes from a button in Home Assistant.
+#
+# Before flashing:
+#   1. In the listen-only firmware, read the "Trame brute" history: each frame ends with its
+#      frequency offset ("| +33 kHz"). Take the offset of the receiver's frames (source 15,
+#      5th byte), not the thermostat's: our frames must land where the receiver listens.
+#   2. Put 868.287 MHz + that offset in `frequency` below (example: +33 kHz -> 868.320MHz).
+#      After flashing, the receiver's frames should show an offset close to 0 kHz.
+#
+# Tests, in this order:
+#   1. "Test 1 : demander l'heure": the ESP32 asks the receiver for its date and time, like the
+#      thermostat does every 10 minutes. Nothing is written in the receiver.
+#      Success: "Heure chaudière" and "Température extérieure" update, and "Trame brute" shows
+#      the TX line followed by the receiver's answer.
+#   2. "Test 2 : modification temporaire": sends "Consigne de test" for "Durée du test", with
+#      the same frames as the thermostat (0x24, 0x23, 0x25, 0x38), each one acknowledged.
+#      Needs test 1 first (the end time is computed on the boiler clock).
+#      The real thermostat may send its own setpoint again within 10 minutes and replace ours:
+#      the test is still good if each frame got its acknowledgement.
+#   3. "Annuler la modification": 0x23 = 0, then 0x38 = 0. Changing the setpoint on the real
+#      thermostat works as well.
+#
+# Each frame is tried 4 times at most. To stop: set allow_transmit back to false, or go back to
+# exacontrol-listen.yaml.
+
+packages:
+  listen: !include exacontrol-listen.yaml
+
+cc1101:
+  frequency: 868.287MHz      # 868.287 MHz + offset of the receiver's frames
+  output_power: 0            # the ESP32 sits next to the receiver; raise only if nothing answers
+
+exacontrol:
+  network_id: A1 B2 C3 D4    # replace with yours
+  allow_transmit: true
+
+number:
+  - platform: template
+    id: test_temperature
+    name: Consigne de test
+    icon: mdi:thermometer
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+    min_value: 15
+    max_value: 23
+    step: 0.5
+    unit_of_measurement: "°C"
+    entity_category: config
+  - platform: template
+    id: test_minutes
+    name: Durée du test
+    icon: mdi:timer-outline
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+    min_value: 10
+    max_value: 60
+    step: 10
+    unit_of_measurement: min
+    entity_category: config
+
+button:
+  - platform: template
+    name: "Test 1 : demander l'heure"
+    icon: mdi:clock-check-outline
+    on_press:
+      - lambda: 'id(exa).request_datetime();'
+  - platform: template
+    name: "Test 2 : modification temporaire"
+    icon: mdi:thermometer-chevron-up
+    on_press:
+      - lambda: |-
+          if (id(exa).is_busy()) {
+            ESP_LOGW("exacontrol", "Previous test still running, wait for it to end");
+            return;
+          }
+          id(exa).send_override(id(test_temperature).state, (uint32_t) id(test_minutes).state);
+  - platform: template
+    name: Annuler la modification
+    icon: mdi:thermometer-off
+    on_press:
+      - lambda: 'id(exa).cancel_override();'
