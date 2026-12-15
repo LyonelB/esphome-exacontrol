@@ -43,7 +43,16 @@ logger:
     then:
       - lambda: |-
           if (id(journal_queue).size() >= 32) return;
-          std::string m = std::string(level == ESPHOME_LOG_LEVEL_ERROR ? "[E][" : "[W][") + tag + "] " + message;
+          // The message is the formatted log line ("[W][tag:line]: text"), with colour codes: drop them.
+          std::string m;
+          for (const char *p = message; *p != '\0'; p++) {
+            if (*p == '\033') {
+              while (*p != '\0' && *p != 'm') p++;
+              if (*p == '\0') break;
+              continue;
+            }
+            m += *p;
+          }
           if (m.size() > 250) m.resize(250);
           id(journal_queue).push_back(m);
 
