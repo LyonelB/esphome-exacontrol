@@ -35,7 +35,23 @@ exacontrol:
   network_id: A1 B2 C3 D4    # replace with yours
   allow_transmit: true
 
+logger:
+  # Journal: every warning or error of the ESP32 also goes to the "Journal" text sensor, so it
+  # stays in the Home Assistant history (RX FIFO overflow, invalid frames, no answer...).
+  on_message:
+    level: WARN
+    then:
+      - lambda: |-
+          if (id(journal_queue).size() >= 32) return;
+          std::string m = std::string(level == ESPHOME_LOG_LEVEL_ERROR ? "[E][" : "[W][") + tag + "] " + message;
+          if (m.size() > 250) m.resize(250);
+          id(journal_queue).push_back(m);
+
 globals:
+  # Warnings waiting to be published to "Journal" (one every 250 ms, the API keeps only the
+  # last state of an entity within its batch window).
+  - id: journal_queue
+    type: std::deque<std::string>
   # Last room temperature sent to the receiver.
   - id: last_sent_temp
     type: float
@@ -89,6 +105,12 @@ script:
                 timeout: 10s
 
 interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          if (id(journal_queue).empty()) return;
+          id(journal).publish_state(id(journal_queue).front());
+          id(journal_queue).pop_front();
   - interval: 10min
     then:
       - if:
@@ -180,6 +202,13 @@ text:
     initial_value: "00:00 17, 08:00 19, 22:00 17"
     max_length: 120
     mode: text
+
+text_sensor:
+  - platform: template
+    id: journal
+    name: Journal
+    icon: mdi:alert-circle-outline
+    entity_category: diagnostic
 
 button:
   - platform: template
