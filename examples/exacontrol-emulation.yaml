@@ -221,6 +221,8 @@ switch:
     name: Chauffage (menu)
     icon: mdi:radiator
     lambda: 'return id(exa).get_flag(0x0003);'
+    # Never write at boot: the switch only mirrors what the receiver holds.
+    restore_mode: DISABLED
     turn_on_action:
       - lambda: 'id(exa).set_heating_enabled(true);'
     turn_off_action:
@@ -229,6 +231,8 @@ switch:
     name: Programme chauffage (menu)
     icon: mdi:calendar-clock
     lambda: 'return id(exa).get_flag(0x0002);'
+    # Never write at boot: the switch only mirrors what the receiver holds.
+    restore_mode: DISABLED
     turn_on_action:
       - lambda: 'id(exa).set_heating_program_enabled(true);'
     turn_off_action:
@@ -237,6 +241,8 @@ switch:
     name: Eau chaude (menu)
     icon: mdi:water-boiler
     lambda: 'return id(exa).get_flag(0x0041);'
+    # Never write at boot: the switch only mirrors what the receiver holds.
+    restore_mode: DISABLED
     turn_on_action:
       - lambda: 'id(exa).set_dhw_enabled(true);'
     turn_off_action:
@@ -245,6 +251,8 @@ switch:
     name: Programme eau chaude (menu)
     icon: mdi:calendar-clock
     lambda: 'return id(exa).get_flag(0x0042);'
+    # Never write at boot: the switch only mirrors what the receiver holds.
+    restore_mode: DISABLED
     turn_on_action:
       - lambda: 'id(exa).set_dhw_program_enabled(true);'
     turn_off_action:

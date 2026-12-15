@@ -110,6 +110,8 @@ switch:
     name: "Réglage : chauffage"
     icon: mdi:radiator
     lambda: 'return id(exa).get_flag(0x0003);'
+    # Never write at boot: the switch only mirrors what the receiver holds.
+    restore_mode: DISABLED
     turn_on_action:
       - lambda: 'id(exa).set_heating_enabled(true);'
     turn_off_action:
@@ -118,6 +120,8 @@ switch:
     name: "Réglage : programme chauffage"
     icon: mdi:calendar-clock
     lambda: 'return id(exa).get_flag(0x0002);'
+    # Never write at boot: the switch only mirrors what the receiver holds.
+    restore_mode: DISABLED
     turn_on_action:
       - lambda: 'id(exa).set_heating_program_enabled(true);'
     turn_off_action:
