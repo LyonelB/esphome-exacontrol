@@ -1,0 +1,203 @@
+# Exacontrol: emulation test, the ESP32 replaces the thermostat (EXPERIMENTAL).
+#
+# Why: the real thermostat checks a fingerprint of the receiver's settings (the "XX" byte of the
+# date/time answer) at every exchange. When another device changed the receiver, it writes all
+# its settings back within 10 minutes. So the ESP32 can only drive the boiler on its own:
+# remove the thermostat's batteries first.
+#
+# What this firmware adds, all from Home Assistant:
+#   - "Émulation du thermostat" switch: the ESP32 does the thermostat's 10 minute cycle (date/time
+#     request, then room temperature from a Home Assistant sensor). The temperature is also sent
+#     as soon as it moves by 0.3 C, like the thermostat does.
+#   - MODIF TEMPOR.: "Modif. tempor. : consigne" and "Modif. tempor. : durée", buttons to start
+#     and cancel.
+#   - Heating ON/OFF and heating programme ON/OFF switches, constant temperature (programme OFF).
+#   - Day programme: "Programme : jours" ("lun-ven", "sam-dim", "tous", "mercredi"...) and
+#     "Programme : plages" ("00:00 17, 08:00 19, 22:00 17", up to 7 slots, 10 minute steps),
+#     then "Programme : envoyer".
+#
+# Nothing is sent on its own while "Émulation du thermostat" is off. Settings changed with the
+# real thermostat still running are overwritten by it at the next exchange.
+# To go back: turn "Émulation du thermostat" off and put the batteries back in the thermostat.
+
+substitutions:
+  # Temperature sent as the thermostat's room temperature (where the thermostat used to be).
+  room_sensor: sensor.sawf_08p_temperature
+
+packages:
+  listen: !include exacontrol-listen.yaml
+
+cc1101:
+  frequency: 868.320MHz      # 868.287 MHz + offset of the receiver's frames
+  output_power: 0
+
+exacontrol:
+  network_id: A1 B2 C3 D4    # replace with yours
+  allow_transmit: true
+
+globals:
+  # Last room temperature sent to the receiver.
+  - id: last_sent_temp
+    type: float
+    initial_value: 'NAN'
+
+sensor:
+  - platform: homeassistant
+    id: room_temp
+    entity_id: ${room_sensor}
+    internal: true
+    on_value:
+      # Early send, like the thermostat, when the temperature moved by 0.3 C.
+      - if:
+          condition:
+            lambda: |-
+              return id(emulation).state && !std::isnan(x) &&
+                     (std::isnan(id(last_sent_temp)) || fabsf(x - id(last_sent_temp)) >= 0.3f);
+          then:
+            - script.execute: thermostat_cycle
+
+script:
+  # One exchange of the thermostat: date/time request, then room temperature.
+  - id: thermostat_cycle
+    mode: single
+    then:
+      - lambda: 'id(exa).request_datetime();'
+      - wait_until:
+          condition:
+            lambda: 'return !id(exa).is_busy();'
+          timeout: 10s
+      - lambda: |-
+          const float t = id(room_temp).state;
+          if (std::isnan(t)) {
+            ESP_LOGW("exacontrol", "No room temperature from Home Assistant, nothing sent");
+            return;
+          }
+          if (id(exa).send_room_temperature(t))
+            id(last_sent_temp) = t;
+  # Makes sure the boiler clock is known (needed for the override end time).
+  - id: ensure_clock
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return !id(exa).has_boiler_clock();'
+          then:
+            - lambda: 'id(exa).request_datetime();'
+            - wait_until:
+                condition:
+                  lambda: 'return id(exa).has_boiler_clock();'
+                timeout: 10s
+
+interval:
+  - interval: 10min
+    then:
+      - if:
+          condition:
+            switch.is_on: emulation
+          then:
+            - script.execute: thermostat_cycle
+
+switch:
+  - platform: template
+    id: emulation
+    name: Émulation du thermostat
+    icon: mdi:thermostat-box
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: thermostat_cycle
+  - platform: template
+    name: "Réglage : chauffage"
+    icon: mdi:radiator
+    lambda: 'return id(exa).get_flag(0x0003);'
+    turn_on_action:
+      - lambda: 'id(exa).set_heating_enabled(true);'
+    turn_off_action:
+      - lambda: 'id(exa).set_heating_enabled(false);'
+  - platform: template
+    name: "Réglage : programme chauffage"
+    icon: mdi:calendar-clock
+    lambda: 'return id(exa).get_flag(0x0002);'
+    turn_on_action:
+      - lambda: 'id(exa).set_heating_program_enabled(true);'
+    turn_off_action:
+      - lambda: 'id(exa).set_heating_program_enabled(false);'
+
+number:
+  - platform: template
+    id: override_temp
+    name: "Modif. tempor. : consigne"
+    icon: mdi:thermometer
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+    min_value: 5
+    max_value: 30
+    step: 0.5
+    unit_of_measurement: "°C"
+  - platform: template
+    id: override_minutes
+    name: "Modif. tempor. : durée"
+    icon: mdi:timer-outline
+    optimistic: true
+    restore_value: true
+    initial_value: 60
+    min_value: 10
+    max_value: 720
+    step: 10
+    unit_of_measurement: min
+  - platform: template
+    name: "Réglage : température constante"
+    icon: mdi:thermometer-lines
+    min_value: 5
+    max_value: 30
+    step: 0.5
+    unit_of_measurement: "°C"
+    lambda: 'return id(exa).get_temperature(0x0022);'
+    set_action:
+      - lambda: 'id(exa).set_constant_setpoint(x);'
+
+text:
+  - platform: template
+    id: program_days
+    name: "Programme : jours"
+    icon: mdi:calendar-range
+    optimistic: true
+    restore_value: true
+    initial_value: "lun-ven"
+    max_length: 40
+    mode: text
+  - platform: template
+    id: program_slots
+    name: "Programme : plages"
+    icon: mdi:clock-time-four-outline
+    optimistic: true
+    restore_value: true
+    initial_value: "00:00 17, 08:00 19, 22:00 17"
+    max_length: 120
+    mode: text
+
+button:
+  - platform: template
+    name: "Test 1 : demander l'heure"
+    icon: mdi:clock-check-outline
+    on_press:
+      - lambda: 'id(exa).request_datetime();'
+  - platform: template
+    name: "Modif. tempor. : lancer"
+    icon: mdi:thermometer-chevron-up
+    on_press:
+      - script.execute: ensure_clock
+      - script.wait: ensure_clock
+      - lambda: |-
+          id(exa).send_override(id(override_temp).state, (uint32_t) id(override_minutes).state);
+  - platform: template
+    name: "Modif. tempor. : annuler"
+    icon: mdi:thermometer-off
+    on_press:
+      - lambda: 'id(exa).cancel_override();'
+  - platform: template
+    name: "Programme : envoyer"
+    icon: mdi:calendar-arrow-right
+    on_press:
+      - lambda: 'id(exa).set_heating_program(id(program_days).state, id(program_slots).state);'

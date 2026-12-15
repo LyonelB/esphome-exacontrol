@@ -94,6 +94,16 @@ demande de l'heure (aucune écriture), puis modification temporaire courte et an
 Avant d'émettre, recentrez `frequency` avec le décalage affiché par `raw_frame` sur les trames
 du récepteur.
 
+Résultat des premiers essais : le récepteur accepte les écritures de l'ESP32 et la chaudière les
+applique, mais le thermostat d'origine contrôle à chaque échange une empreinte des réglages du
+récepteur (octet `XX` de la réponse horaire). Si elle a changé, il réécrit tous ses réglages
+dans les 10 minutes. Pour piloter la chaudière, l'ESP32 doit donc remplacer le thermostat.
+
+[`examples/exacontrol-test-emulation.yaml`](examples/exacontrol-test-emulation.yaml) sert à cet
+essai, thermostat sans piles : interrupteur « Émulation du thermostat » (cycle de 10 minutes
+avec la température d'un capteur Home Assistant), modification temporaire, chauffage et
+programme ON/OFF, température constante et programme d'un jour, le tout depuis Home Assistant.
+
 ### Émulation (expérimental)
 
 Voir [`examples/exacontrol-emulation.yaml`](examples/exacontrol-emulation.yaml). L'ESP32 prend

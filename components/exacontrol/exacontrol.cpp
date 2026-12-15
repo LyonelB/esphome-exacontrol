@@ -20,6 +20,9 @@ static const uint32_t SAVE_DELAY_MS = 30 * 1000;
 static const uint32_t STORE_VERSION = 1;
 // Longer than the ESPHome API batch window (100 ms by default).
 static const uint32_t RAW_PUBLISH_SPACING_MS = 250;
+// A full rewrite by the thermostat is about 60 frames in 8 s: keep them all for the raw history
+// (published one by one, 250 ms apart, so about 30 s to drain).
+static const size_t RAW_QUEUE_MAX = 96;
 
 void ExacontrolComponent::setup() {
   if (this->radio_ == nullptr) {
@@ -89,7 +92,7 @@ void ExacontrolComponent::on_packet(const std::vector<uint8_t> &packet, float fr
   // The ESPHome API keeps only the last state of an entity within a short batch window, and
   // the frames of one exchange arrive a few milliseconds apart: they are queued and published
   // one by one (see loop()).
-  if (this->raw_frame_sensor_ != nullptr && this->raw_queue_.size() < 16) {
+  if (this->raw_frame_sensor_ != nullptr && this->raw_queue_.size() < RAW_QUEUE_MAX) {
     // Level and frequency offset (the offset of the receiver's frames tells how far to move
     // `frequency` before transmitting).
     char tail[40];
@@ -409,7 +412,7 @@ void ExacontrolComponent::process_queue_() {
 #ifdef USE_TEXT_SENSOR
   // Our own frames go into the raw history too, so a test can be read back in Home Assistant:
   // "TX" line, then the receiver's answer (or nothing).
-  if (this->raw_frame_sensor_ != nullptr && this->raw_queue_.size() < 16) {
+  if (this->raw_frame_sensor_ != nullptr && this->raw_queue_.size() < RAW_QUEUE_MAX) {
     char head[32];
     snprintf(head, sizeof(head), "TX %u/%u | ", p.tries + 1, MAX_TRIES);
     this->raw_queue_.push_back(head + hex(payload) +
