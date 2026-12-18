@@ -67,6 +67,9 @@ globals:
     initial_value: 'NAN'
 
 sensor:
+  - platform: exacontrol
+    outdoor_link:
+      name: Liaison sonde extérieure
   - platform: homeassistant
     id: room_temp
     entity_id: ${room_sensor}
@@ -114,6 +117,14 @@ script:
                 timeout: 10s
 
 interval:
+  # While emulating, read the outdoor sensor link quality once an hour, like a check the thermostat can do.
+  - interval: 60min
+    then:
+      - if:
+          condition:
+            switch.is_on: emulation
+          then:
+            - lambda: 'id(exa).read_register(0x003E);'
   - interval: 250ms
     then:
       - lambda: |-
@@ -225,6 +236,12 @@ button:
     icon: mdi:clock-check-outline
     on_press:
       - lambda: 'id(exa).request_datetime();'
+  # Same read as the thermostat's installer test (register 0x3E). Reading changes nothing in the receiver.
+  - platform: template
+    name: Lire la liaison sonde extérieure
+    icon: mdi:signal-variant
+    on_press:
+      - lambda: 'id(exa).read_register(0x003E);'
   - platform: template
     name: "Modif. tempor. : lancer"
     icon: mdi:thermometer-chevron-up

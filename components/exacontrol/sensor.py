@@ -19,6 +19,7 @@ CONF_OUTDOOR_TEMPERATURE = "outdoor_temperature"
 CONF_CONSTANT_SETPOINT = "constant_setpoint"
 CONF_DHW_SETPOINT = "dhw_setpoint"
 CONF_VACATION_TEMPERATURE = "vacation_temperature"
+CONF_OUTDOOR_LINK = "outdoor_link"
 
 
 def _temperature(decimals=1, state_class=STATE_CLASS_MEASUREMENT):
@@ -56,6 +57,13 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_CONSTANT_SETPOINT): _temperature(),
         cv.Optional(CONF_DHW_SETPOINT): _temperature(),
         cv.Optional(CONF_VACATION_TEMPERATURE): _temperature(),
+        # Outdoor sensor radio link quality (register 0x3E, read on request).
+        cv.Optional(CONF_OUTDOOR_LINK): sensor.sensor_schema(
+            accuracy_decimals=0,
+            icon="mdi:signal-variant",
+            state_class=STATE_CLASS_MEASUREMENT,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        ),
     }
 )
 
@@ -76,3 +84,5 @@ async def to_code(config):
         cg.add(parent.set_dhw_setpoint_sensor(await sensor.new_sensor(conf)))
     if conf := config.get(CONF_VACATION_TEMPERATURE):
         cg.add(parent.set_vacation_temperature_sensor(await sensor.new_sensor(conf)))
+    if conf := config.get(CONF_OUTDOOR_LINK):
+        cg.add(parent.set_outdoor_link_sensor(await sensor.new_sensor(conf)))

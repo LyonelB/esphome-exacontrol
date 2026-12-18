@@ -154,6 +154,16 @@ void ExacontrolComponent::handle_frame_(const Frame &f, float rssi) {
   if (is_sync_answer(f, this->receiver_addr_)) {
     uint16_t reg;
     std::vector<uint8_t> v;
+    const uint16_t answered = uint16_t(f.data[0]) | (uint16_t(f.data[1]) << 8);
+    if (answered == REG_OUTDOOR_LINK && f.data.size() >= 4) {
+      // Two bytes, most significant first (like every read answer).
+      const uint16_t q = (uint16_t(f.data[2]) << 8) | f.data[3];
+      ESP_LOGI(TAG, "Outdoor sensor link quality: %u", q);
+#ifdef USE_SENSOR
+      if (this->outdoor_link_sensor_ != nullptr)
+        this->outdoor_link_sensor_->publish_state(q);
+#endif
+    }
     if (decode_sync_answer(f, reg, v))
       this->handle_register_value_(reg, v.data(), v.size());
     else

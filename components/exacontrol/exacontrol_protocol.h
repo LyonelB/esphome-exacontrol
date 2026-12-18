@@ -40,6 +40,9 @@ static const uint16_t REG_SETPOINT = 0x0024;         // temp, current setpoint (
 static const uint16_t REG_SETPOINT_UNTIL = 0x0025;   // u32, minutes since 2009-01-01 00:00 (local)
 static const uint16_t REG_UNKNOWN_38 = 0x0038;       // u8, always 0 so far
 static const uint16_t REG_ROOM_TEMP = 0x003A;        // temp + 1 byte (0)
+// Read only (B509 29): quality of the radio link between the receiver and the outdoor sensor, as shown by the
+// thermostat's installer test (seen 18/12/2026: the thermostat reads it once a second, answer 00 08).
+static const uint16_t REG_OUTDOOR_LINK = 0x003E;
 
 static const size_t HEADER_LEN = 10;
 

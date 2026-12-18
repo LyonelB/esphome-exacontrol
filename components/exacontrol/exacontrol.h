@@ -40,6 +40,7 @@ class ExacontrolComponent : public Component, public cc1101::CC1101Listener {
   void set_setpoint_sensor(sensor::Sensor *s) { this->setpoint_sensor_ = s; }
   void set_rssi_sensor(sensor::Sensor *s) { this->rssi_sensor_ = s; }
   void set_outdoor_temperature_sensor(sensor::Sensor *s) { this->outdoor_temperature_sensor_ = s; }
+  void set_outdoor_link_sensor(sensor::Sensor *s) { this->outdoor_link_sensor_ = s; }
   void set_constant_setpoint_sensor(sensor::Sensor *s) { this->constant_setpoint_sensor_ = s; }
   void set_dhw_setpoint_sensor(sensor::Sensor *s) { this->dhw_setpoint_sensor_ = s; }
   void set_vacation_temperature_sensor(sensor::Sensor *s) { this->vacation_temperature_sensor_ = s; }
@@ -193,6 +194,7 @@ class ExacontrolComponent : public Component, public cc1101::CC1101Listener {
   sensor::Sensor *setpoint_sensor_{nullptr};
   sensor::Sensor *rssi_sensor_{nullptr};
   sensor::Sensor *outdoor_temperature_sensor_{nullptr};
+  sensor::Sensor *outdoor_link_sensor_{nullptr};
   sensor::Sensor *constant_setpoint_sensor_{nullptr};
   sensor::Sensor *dhw_setpoint_sensor_{nullptr};
   sensor::Sensor *vacation_temperature_sensor_{nullptr};
